@@ -133,7 +133,7 @@ const VALID_TOOLBAR_HISTORY_LAYOUT = new Set(Object.values(TOOLBAR_HISTORY_LAYOU
  * Opens from the avatar into a standalone page with side navigation.
  */
 class AccountPage {
-  constructor(containerEl, editorEl, sidePanelTabs, host = null) {
+  constructor(containerEl, editorEl, sidePanelTabs, host = null, identity = null) {
     this._el = containerEl;
     this._editorEl = editorEl;
     this._sidePanelTabs = sidePanelTabs;
@@ -141,7 +141,10 @@ class AccountPage {
     this._activeSection = 'mine';
     this._user = this._getHostUser();
     this._eventBusUnsubscribers = [];
-    this._identity = new IdentityClient();
+    // 认证客户端由 App 注入共享实例：登录态只应有一份内存状态，
+    // 否则协议确认（AgreementService）与账户页会各持一个 SDK 实例，
+    // 一边登录另一边仍认为未登录。
+    this._identity = identity || new IdentityClient();
     this._profile = null;
     this._profileLoading = false;
     this._nicknameEditing = false;
@@ -1678,6 +1681,8 @@ class AccountPage {
     this._render();
     eventBus.emit('toast:show', { message: '已退出登录', type: 'success' });
     eventBus.emit('account:profileChanged', null);
+    // 通知编排层：登录态已结束，协议确认状态需要一起复位
+    eventBus.emit('account:logout');
   }
 
   // ═══════════════════════════════════════
@@ -1805,6 +1810,8 @@ class AccountPage {
       this._magicLinkSending = false;
       this._magicLinkEmail = '';
       eventBus.emit('toast:show', { message: '登录成功', type: 'success' });
+      // 登录成功即触发协议确认（在线服务放行前必须先确认协议）
+      eventBus.emit('account:loginSuccess');
       await this._loadProfile();
     } catch (e) {
       eventBus.emit('toast:show', { message: e?.message || '登录失败', type: 'error' });
@@ -1823,6 +1830,7 @@ class AccountPage {
       await this._identity.loginWithUTools(accessToken);
       this._closeLoginModal();
       eventBus.emit('toast:show', { message: '登录成功', type: 'success' });
+      eventBus.emit('account:loginSuccess');
       await this._loadProfile();
     } catch (e) {
       eventBus.emit('toast:show', { message: e?.message || '登录失败', type: 'error' });

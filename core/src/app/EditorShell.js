@@ -55,6 +55,8 @@ const TOAST_ICONS = {
 class EditorShell {
   constructor() {
     this._bound = null;
+    // 协议授权模态框的控制器（同时只允许存在一个）
+    this._agreementModal = null;
   }
 
   // ── 元素查找 ──
@@ -492,6 +494,364 @@ class EditorShell {
     };
     input.click?.();
     return true;
+  }
+
+  // ── 用户协议授权模态框 ──
+
+  /**
+   * 打开用户协议授权模态框（两份协议各自勾选、一次授权）。
+   *
+   * 为什么在 EditorShell：创建 DOM、绑浏览器事件、切 class 是本层职责；
+   * 「该不该弹、弹哪几份」由 AgreementGate/AgreementService 判定，
+   * 「同意了之后怎么上报」由 App 调用 AgreementService 完成。
+   *
+   * 交互约定（策划 §6.1 / §6.2）
+   * --------------------------
+   * - 协议全文可滚动阅读；每份协议**独立勾选**，全部勾选后「同意并继续」才可用；
+   * - 「在线查看」在新窗口打开服务端协议页（viewUrl）；没有 viewUrl 时不出现；
+   * - 「暂不，仅使用本地功能」：关闭弹窗，本地编辑继续可用，在线服务受限；
+   * - 「不同意并退出登录」：关闭弹窗，由 App 执行退出登录；
+   * - 点遮罩不产生任何决定（防误触把「点一下」当成同意或拒绝）；
+   * - Esc 等同「暂不」——任何情况下都不许把用户锁死在弹窗里。
+   *
+   * @param {object} options
+   * @param {Array<object>} options.items 协议条目
+   *   [{ type, title, version, text, viewUrl, status, textStale, textMismatch }]
+   * @param {string} [options.notice] 顶部提示文案
+   * @param {(url:string)=>void} [options.openUrl] 打开外链（宿主优先）
+   * @returns {{nextAction: () => Promise<string>, update: Function, setBusy: Function, setError: Function, close: Function}}
+   *   动作取值：'accepted' | 'deferred' | 'declined' | 'closed'
+   */
+  openAgreementModal(options = {}) {
+    // 已经开着就复用，避免叠出两层弹窗
+    if (this._agreementModal) {
+      this._agreementModal.update(options);
+      return this._agreementModal.controller;
+    }
+
+    const port = getDomPort();
+    const body = port?.getBody?.();
+    const modal = port?.createElement?.('div');
+    if (!body || !modal) {
+      // 无 DOM 环境（Node 冒烟/纯逻辑测试）：视作「暂不」，绝不让流程挂起
+      const noop = () => {};
+      return {
+        nextAction: () => Promise.resolve('deferred'),
+        update: noop,
+        setBusy: noop,
+        setError: noop,
+        close: noop
+      };
+    }
+
+    modal.id = 'agreement-modal';
+    modal.className = 'agreement-modal';
+    modal.setAttribute?.('role', 'presentation');
+    // 骨架全部是静态标记；协议标题、版本、正文一律用 textContent 写入，
+    // 服务端下发的文本不经过 innerHTML，杜绝把协议页当 HTML 执行的可能
+    modal.innerHTML = `
+      <div class="agreement-modal__backdrop"></div>
+      <div class="agreement-modal__card" role="dialog" aria-modal="true" aria-labelledby="agreement-modal-title">
+        <div class="agreement-modal__header">
+          <h3 class="agreement-modal__title" id="agreement-modal-title">用户协议授权</h3>
+          <p class="agreement-modal__subtitle">使用登录、官方 AI 编辑、积分等在线服务前，请先阅读并同意以下协议。不同意不影响本地编辑功能。</p>
+        </div>
+        <p class="agreement-modal__notice" hidden></p>
+        <div class="agreement-modal__body"></div>
+        <p class="agreement-modal__error" hidden></p>
+        <div class="agreement-modal__footer">
+          <button type="button" class="agreement-modal__btn agreement-modal__btn--ghost" data-role="decline">不同意，退出登录</button>
+          <button type="button" class="agreement-modal__btn" data-role="defer">暂不，仅使用本地功能</button>
+          <button type="button" class="agreement-modal__btn agreement-modal__btn--primary" data-role="accept" disabled>同意并继续</button>
+        </div>
+      </div>`;
+
+    const bodyEl = modal.querySelector?.('.agreement-modal__body');
+    const noticeEl = modal.querySelector?.('.agreement-modal__notice');
+    const errorEl = modal.querySelector?.('.agreement-modal__error');
+    const acceptBtn = modal.querySelector?.('[data-role="accept"]');
+    const deferBtn = modal.querySelector?.('[data-role="defer"]');
+    const declineBtn = modal.querySelector?.('[data-role="decline"]');
+
+    if (!bodyEl || !acceptBtn || !deferBtn || !declineBtn) {
+      const noop = () => {};
+      return {
+        nextAction: () => Promise.resolve('deferred'),
+        update: noop,
+        setBusy: noop,
+        setError: noop,
+        close: noop
+      };
+    }
+
+    const state = {
+      items: Array.isArray(options.items) ? options.items.slice() : [],
+      checked: new Map(),
+      inputs: [],
+      busy: false,
+      closed: false
+    };
+
+    let resolveAction = null;
+    let actionPromise = new Promise((resolve) => {
+      resolveAction = resolve;
+    });
+
+    const emit = (action) => {
+      const resolve = resolveAction;
+      actionPromise = new Promise((resolve) => {
+        resolveAction = resolve;
+      });
+      resolve?.(action);
+    };
+
+    const pendingItems = () => state.items.filter((item) => item.status !== 'ok');
+
+    const allChecked = () => {
+      const list = pendingItems();
+      return list.length > 0 && list.every((item) => state.checked.get(item.type) === true);
+    };
+
+    const syncButtons = () => {
+      acceptBtn.disabled = state.busy || !allChecked();
+      deferBtn.disabled = state.busy;
+      declineBtn.disabled = state.busy;
+      acceptBtn.textContent = state.busy ? '正在确认…' : '同意并继续';
+      state.inputs.forEach((input) => {
+        input.disabled = state.busy;
+      });
+      modal.classList?.toggle?.('agreement-modal--busy', state.busy);
+    };
+
+    const setError = (message) => {
+      if (!errorEl) {
+        return;
+      }
+      errorEl.textContent = message || '';
+      errorEl.hidden = !message;
+    };
+
+    const setNotice = (message) => {
+      if (!noticeEl) {
+        return;
+      }
+      noticeEl.textContent = message || '';
+      noticeEl.hidden = !message;
+    };
+
+    const renderItems = () => {
+      bodyEl.innerHTML = '';
+      state.inputs = [];
+
+      state.items.forEach((item) => {
+        const section = port.createElement?.('section');
+        if (!section) {
+          return;
+        }
+        section.className = 'agreement-modal__item';
+        if (item.status === 'ok') {
+          section.classList?.add?.('agreement-modal__item--accepted');
+        }
+        if (item.textMismatch) {
+          section.classList?.add?.('agreement-modal__item--warn');
+        }
+
+        const head = port.createElement?.('div');
+        head.className = 'agreement-modal__item-head';
+
+        const titleEl = port.createElement?.('span');
+        titleEl.className = 'agreement-modal__item-title';
+        titleEl.textContent = `《${item.title || item.type}》`;
+        head.appendChild(titleEl);
+
+        const versionEl = port.createElement?.('span');
+        versionEl.className = 'agreement-modal__item-version';
+        versionEl.textContent = item.version ? `版本 ${item.version}` : '版本未知';
+        head.appendChild(versionEl);
+
+        if (item.status === 'ok') {
+          const badge = port.createElement?.('span');
+          badge.className = 'agreement-modal__badge';
+          badge.textContent = '已同意';
+          head.appendChild(badge);
+        }
+
+        if (item.viewUrl) {
+          const link = port.createElement?.('a');
+          link.className = 'agreement-modal__link';
+          link.href = item.viewUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = '在线查看';
+          port.onElement?.(link, 'click', (event) => {
+            event?.preventDefault?.();
+            if (typeof options.openUrl === 'function') {
+              options.openUrl(item.viewUrl);
+            } else {
+              port.openExternalWindow?.(item.viewUrl);
+            }
+          });
+          head.appendChild(link);
+        }
+
+        section.appendChild(head);
+
+        const textEl = port.createElement?.('div');
+        textEl.className = 'agreement-modal__text';
+        textEl.tabIndex = 0;
+        textEl.textContent = item.text
+          || '协议文本暂不可用，请点击「在线查看」阅读全文。';
+        section.appendChild(textEl);
+
+        if (item.textMismatch) {
+          const warn = port.createElement?.('p');
+          warn.className = 'agreement-modal__warn';
+          warn.textContent = '本地协议文本与服务端登记的内容不一致，请以「在线查看」的页面为准。';
+          section.appendChild(warn);
+        } else if (item.textStale) {
+          const warn = port.createElement?.('p');
+          warn.className = 'agreement-modal__warn';
+          warn.textContent = '本地协议文本不是最新版本，建议升级客户端后重新确认。';
+          section.appendChild(warn);
+        }
+
+        if (item.status !== 'ok') {
+          const label = port.createElement?.('label');
+          label.className = 'agreement-modal__check';
+
+          const input = port.createElement?.('input');
+          input.type = 'checkbox';
+          input.checked = state.checked.get(item.type) === true;
+          port.onElement?.(input, 'change', () => {
+            state.checked.set(item.type, !!input.checked);
+            syncButtons();
+          });
+
+          const labelText = port.createElement?.('span');
+          labelText.textContent = `我已阅读并同意《${item.title || item.type}》`;
+
+          label.appendChild(input);
+          label.appendChild(labelText);
+          section.appendChild(label);
+          state.inputs.push(input);
+        }
+
+        bodyEl.appendChild(section);
+      });
+
+      syncButtons();
+    };
+
+    const close = () => {
+      if (state.closed) {
+        return;
+      }
+      state.closed = true;
+      this._agreementModal = null;
+      modal.parentNode?.removeChild(modal);
+      // 还在等动作的调用方（App）要能收到「弹窗已被关闭」而不是永远挂着
+      emit('closed');
+    };
+
+    const update = (next = {}) => {
+      if (state.closed) {
+        return;
+      }
+      if (Array.isArray(next.items)) {
+        state.items = next.items.slice();
+      }
+      // 被服务端驳回的条目版本/哈希已变，勾选必须重来：
+      // 保留仍然有效的勾选，其余一律清空
+      const valid = new Set(state.items.filter((item) => item.status !== 'ok').map((item) => item.type));
+      for (const type of [...state.checked.keys()]) {
+        if (!valid.has(type)) {
+          state.checked.delete(type);
+        }
+      }
+      state.busy = false;
+      setError('');
+      if (next.notice !== undefined) {
+        setNotice(next.notice);
+      }
+      renderItems();
+    };
+
+    const setBusy = (flag) => {
+      state.busy = !!flag;
+      syncButtons();
+    };
+
+    port.onElement?.(deferBtn, 'click', () => {
+      if (state.busy) {
+        return;
+      }
+      emit('deferred');
+      close();
+    });
+
+    port.onElement?.(declineBtn, 'click', () => {
+      if (state.busy) {
+        return;
+      }
+      emit('declined');
+      close();
+    });
+
+    port.onElement?.(acceptBtn, 'click', () => {
+      if (state.busy || !allChecked()) {
+        return;
+      }
+      // 不在这里关闭：上报由 App 负责，失败时要停留在弹窗里让用户重试
+      emit('accepted');
+    });
+
+    // Esc = 暂不。任何情况下都不让用户被弹窗锁死。
+    port.onDocument?.('keydown', (event) => {
+      if (event?.key !== 'Escape' || state.busy || state.closed) {
+        return;
+      }
+      emit('deferred');
+      close();
+    });
+
+    setNotice(options.notice || '');
+    renderItems();
+    body.appendChild(modal);
+
+    const controller = {
+      nextAction: () => actionPromise,
+      update,
+      setBusy,
+      setError,
+      close
+    };
+
+    this._agreementModal = { controller, update };
+
+    return controller;
+  }
+
+  /** 关闭协议授权模态框（若开着）。退出登录等场景使用。 */
+  closeAgreementModal() {
+    if (this._agreementModal) {
+      this._agreementModal.controller.close();
+    }
+  }
+
+  /**
+   * 在新窗口打开外部链接（协议「在线查看」等）。
+   * @param {string} url
+   * @returns {boolean} 是否发起了打开动作
+   */
+  openExternalUrl(url) {
+    if (!url) {
+      return false;
+    }
+    try {
+      return !!getDomPort()?.openExternalWindow?.(url);
+    } catch {
+      return false;
+    }
   }
 }
 

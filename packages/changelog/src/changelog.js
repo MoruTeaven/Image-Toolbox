@@ -69,9 +69,12 @@ export const APP_VERSION = '3.0.1-dev';
 export const CHANGELOG = [
   {
     version: '3.0.1-dev',
-    date: '2026-11-09',
+    date: '2026-11-10',
     changes: {
-      added: [],
+      added: [
+        { text: '新增登录后的用户协议确认：使用登录与在线服务前需先阅读并同意用户协议，不同意或暂不确认不影响本地编辑', platforms: null },
+        { text: '用户协议更新后会提示重新阅读并确认', platforms: null }
+      ],
       fixed: [
         { text: '修复保存或复制图片后分辨率与原图不一致的问题', platforms: null }
       ],

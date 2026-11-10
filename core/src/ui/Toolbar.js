@@ -8,13 +8,14 @@ import IdentityClient from '../identity/IdentityClient.js';
  * Renders tool buttons and handles tool switching.
  */
 class Toolbar {
-  constructor(containerEl, toolManager, host = null) {
+  constructor(containerEl, toolManager, host = null, identity = null) {
     this._el = containerEl;
     this._tm = toolManager;
     this._host = host;
     this._currentTool = 'select';
     this._user = this._getHostUser();
-    this._identity = new IdentityClient();
+    // 认证客户端由 App 注入共享实例，与 AccountPage / 协议确认共用同一份登录态
+    this._identity = identity || new IdentityClient();
     this._profile = null;
     this._profileLoading = false;
     this._eventBusUnsubscribers = [];
@@ -29,20 +30,20 @@ class Toolbar {
 
     // SVG 图标模板
     this._icons = {
-      select: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg>`,
-      mosaic: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>`,
-      crop: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2v14a2 2 0 002 2h14"/><path d="M18 22V8a2 2 0 00-2-2H2"/></svg>`,
-      color: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="15" r="1.3" fill="currentColor"/><circle cx="7" cy="14" r="1" fill="currentColor"/><circle cx="17" cy="14" r="1" fill="currentColor"/></svg>`,
-      brush: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.5 19.5c-1.8 1.2-3.7 1.5-5.5 1.5.6-1.4.9-3.3 2.1-5.1"/><path d="M6.8 16.2L17.6 5.4a2.1 2.1 0 013 3L9.8 19.2"/><path d="M15.8 7.2l3 3"/></svg>`,
-      eraser: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.5 13.5l-7 7a3 3 0 01-4.24 0L3.5 14.74a3 3 0 010-4.24l7-7a3 3 0 014.24 0l5.76 5.76a3 3 0 010 4.24z"/><path d="M7 18h10"/><path d="M8.5 5.5l10 10"/></svg>`,
-      text: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>`,
-      shape: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8"/><circle cx="16" cy="7" r="4"/><polygon points="3,16 8,12 12,16"/><circle cx="16" cy="18" r="3"/></svg>`,
-      sticker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="10" r="1.1" fill="currentColor"/><circle cx="15" cy="10" r="1.1" fill="currentColor"/><path d="M8.5 14.5c1 1.1 2.2 1.8 3.5 1.8s2.5-.7 3.5-1.8"/></svg>`,
-      ai: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>`,
-      undo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>`,
-      redo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>`,
-      collapse: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>`,
-      expand: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>`,
+      select: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg>',
+      mosaic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>',
+      crop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2v14a2 2 0 002 2h14"/><path d="M18 22V8a2 2 0 00-2-2H2"/></svg>',
+      color: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="15" r="1.3" fill="currentColor"/><circle cx="7" cy="14" r="1" fill="currentColor"/><circle cx="17" cy="14" r="1" fill="currentColor"/></svg>',
+      brush: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.5 19.5c-1.8 1.2-3.7 1.5-5.5 1.5.6-1.4.9-3.3 2.1-5.1"/><path d="M6.8 16.2L17.6 5.4a2.1 2.1 0 013 3L9.8 19.2"/><path d="M15.8 7.2l3 3"/></svg>',
+      eraser: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.5 13.5l-7 7a3 3 0 01-4.24 0L3.5 14.74a3 3 0 010-4.24l7-7a3 3 0 014.24 0l5.76 5.76a3 3 0 010 4.24z"/><path d="M7 18h10"/><path d="M8.5 5.5l10 10"/></svg>',
+      text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>',
+      shape: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8"/><circle cx="16" cy="7" r="4"/><polygon points="3,16 8,12 12,16"/><circle cx="16" cy="18" r="3"/></svg>',
+      sticker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="10" r="1.1" fill="currentColor"/><circle cx="15" cy="10" r="1.1" fill="currentColor"/><path d="M8.5 14.5c1 1.1 2.2 1.8 3.5 1.8s2.5-.7 3.5-1.8"/></svg>',
+      ai: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>',
+      undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>',
+      redo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>',
+      collapse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>',
+      expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>'
     };
 
     this._render();
@@ -64,7 +65,9 @@ class Toolbar {
     const groupOrder = ['edit', 'adjust', 'redact', 'annotate', 'view', 'action'];
     for (const group of groupOrder) {
       const groupTools = tools.filter(t => t.group === group);
-      if (groupTools.length === 0) continue;
+      if (groupTools.length === 0) {
+        continue;
+      }
 
       if (currentGroup !== null) {
         toolsHtml += '<div class="toolbar__separator"></div>';
@@ -73,7 +76,9 @@ class Toolbar {
 
       for (const tool of groupTools) {
         // 导出按钮放在底部
-        if (tool.group === 'action') continue;
+        if (tool.group === 'action') {
+          continue;
+        }
 
         const icon = this._icons[tool.icon] || '';
         const isActive = this._currentTool === tool.name;
@@ -127,7 +132,9 @@ class Toolbar {
       }
 
       const btn = e.target.closest('.toolbar__btn');
-      if (!btn) return;
+      if (!btn) {
+        return;
+      }
 
       const toolName = btn.dataset.tool;
 
@@ -148,7 +155,9 @@ class Toolbar {
 
     this._el.addEventListener('error', (e) => {
       const avatar = e.target.closest?.('.toolbar__avatar-img');
-      if (!avatar) return;
+      if (!avatar) {
+        return;
+      }
       const fallback = document.createElement('div');
       fallback.className = 'toolbar__avatar toolbar__avatar--fallback';
       fallback.textContent = avatar.dataset.initial || 'U';
@@ -190,7 +199,9 @@ class Toolbar {
 
   _applyLabelsVisibility(value) {
     const resolved = value || this._getLabelsVisible();
-    if (!this._el) return;
+    if (!this._el) {
+      return;
+    }
     this._el.classList.toggle('toolbar--labels-hidden', resolved === TOOLBAR_LABELS_VISIBLE.OFF);
   }
 
@@ -201,7 +212,9 @@ class Toolbar {
 
   _applyHistoryLayout(value) {
     const resolved = value || this._getHistoryLayout();
-    if (!this._el) return;
+    if (!this._el) {
+      return;
+    }
     this._el.classList.toggle('toolbar--history-compact', resolved === TOOLBAR_HISTORY_LAYOUT.COMPACT);
   }
 
@@ -212,7 +225,9 @@ class Toolbar {
 
   _applyToolbarState(value) {
     const resolved = value || this._getCollapsed();
-    if (!this._el) return;
+    if (!this._el) {
+      return;
+    }
     const isExpanded = resolved === TOOLBAR_COLLAPSED.EXPANDED;
     this._el.classList.toggle('toolbar--expanded', isExpanded);
     document.getElementById('app')?.classList.toggle('app--toolbar-expanded', isExpanded);
@@ -232,7 +247,9 @@ class Toolbar {
 
   _applyToggleVisible(value) {
     const resolved = value || this._getToggleVisible();
-    if (!this._el) return;
+    if (!this._el) {
+      return;
+    }
     this._el.classList.toggle('toolbar--toggle-hidden', resolved === TOOLBAR_TOGGLE_VISIBLE.OFF);
   }
 

@@ -1,0 +1,942 @@
+/**
+ * scripts/verify-agreement-gate.mjs - 协议确认门禁（构建门禁第 12 项）。
+ *
+ * 防什么
+ * ------
+ * 协议确认是一条「客户端 ↔ 两个服务端」的链路，且带**离线降级**与**哈希口径**
+ * 两个容易翻车的角落：
+ *   1. 内置协议资源过期 —— 协议原文改了、生成模块没重新跑，用户弹窗里看到的
+ *      就不是生效版本，且上报哈希必然 409；
+ *   2. 判定规则回归 —— 改 AgreementGate 时把「已同意但版本过期」误判成
+ *      「从未同意」，用户会被重复弹窗；把「离线 + 有缓存」误判成「需确认」，
+ *      断网用户会被锁在弹窗里（策划 §6.2 明确禁止）；
+ *   3. 上报契约漂移 —— 三个方法的 URL / 请求体字段 / 鉴权头与两个服务端的
+ *      约定不一致，或 401 刷新重试 / 409 自愈路径断掉；
+ *   4. 弹窗可交互性回归 —— 「同意」按钮忘了 disabled 初始态，或勾选文案丢失，
+ *      用户可能没读协议就一键放行。
+ *
+ * 断言分五组：内置资源一致性、判定规则决策表、上报契约（fetch 注入捕获请求
+ * 形状）、服务层降级与补偿、源码级结构断言。
+ *
+ * 变异自检（--no-self-check 反向使用）
+ * -----------------------------------
+ * 与 mutation-check-sanitizers.mjs 同一纪律：默认模式下，断言全绿后把六份
+ * 源文件各注入一个变异，逐个用**子进程**重跑本脚本，要求每个变异都被捕获。
+ * 子进程是为了绕开 ESM import 缓存 —— 变异后的模块必须在全新进程里重新加载。
+ * 恢复使用字节级回写（Buffer），保证变异前后源文件逐字节一致。
+ *
+ * 用法
+ * ----
+ *   node scripts/verify-agreement-gate.mjs                # 断言 + 变异自检
+ *   node scripts/verify-agreement-gate.mjs --no-self-check # 只跑断言（变异子进程用）
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+import {
+  AGREEMENT_STATUS,
+  AGREEMENT_REASON,
+  HASH_RELATION,
+  compareContentHash,
+  evaluateAgreement,
+  evaluateAgreements,
+  readAcceptedVersion
+} from '../core/src/identity/AgreementGate.js';
+import AgreementService from '../core/src/identity/AgreementService.js';
+import UnifiedAgreementClient from '../core/src/identity/UnifiedAgreementClient.js';
+import IdentityClient from '../core/src/identity/IdentityClient.js';
+import {
+  AGREEMENT_CACHE_KEYS,
+  removeCache,
+  readAcceptedVersion as readCachedAcceptedVersion,
+  writeAcceptedVersion,
+  readPendingAcceptances,
+  listUnifiedTextVersions,
+  readUnifiedText
+} from '../core/src/identity/agreementCache.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SELF = fileURLToPath(import.meta.url);
+
+const failures = [];
+let passed = 0;
+
+function check(name, ok, detail) {
+  if (ok) {
+    passed += 1;
+    console.log(`  ✅ ${name}`);
+  } else {
+    failures.push({ name, detail });
+    console.log(`  ❌ ${name}${detail ? ` — ${detail}` : ''}`);
+  }
+}
+
+function readFile(relative) {
+  return fs.readFileSync(path.join(ROOT, relative), 'utf8');
+}
+
+/** 归一化协议文本（与生成器同一口径：去 BOM、统一 LF）。 */
+function normalizeAgreementText(text) {
+  return String(text ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+}
+
+function sha256Hex(text) {
+  return crypto.createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
+}
+
+/** 从生成模块里抠出对象字面量（生成器保证键名带引号 → 合法 JSON）。 */
+function extractGeneratedAgreement(source) {
+  const match = /export const IMAGE_TOOLBOX_AGREEMENT = (\{[\s\S]*?\n\});/.exec(source);
+  if (!match) {
+    throw new Error('生成模块里找不到 IMAGE_TOOLBOX_AGREEMENT 对象字面量');
+  }
+  return JSON.parse(match[1]);
+}
+
+/** 从协议原文解析版本号（与生成器同一正则口径）。 */
+function parseAgreementVersion(text) {
+  const match = /协议版本[^\d\n]{0,12}?([0-9]+(?:\.[0-9]+)*(?:-[A-Za-z0-9.]+)?)/.exec(text);
+  return match ? match[1] : null;
+}
+
+// ═══════════════════════════════════════════════════════════
+// A. 内置协议资源与 USER_AGREEMENT.md 一致
+// ═══════════════════════════════════════════════════════════
+
+function assertBuiltinAsset() {
+  console.log('\n[A] 内置协议资源一致性');
+  let asset = null;
+  try {
+    asset = extractGeneratedAgreement(readFile('core/src/identity/generated/imageToolboxAgreement.js'));
+    check('生成模块可解析', true);
+  } catch (error) {
+    check('生成模块可解析', false, error.message);
+    return;
+  }
+
+  const rawSource = readFile('USER_AGREEMENT.md');
+  const text = normalizeAgreementText(rawSource);
+  const version = parseAgreementVersion(text);
+
+  check('协议全文与原文一致（LF 归一化）', asset.text === text,
+    `长度 ${asset.text?.length} vs ${text.length}`);
+  check('协议类型为 image_toolbox_agreement', asset.type === 'image_toolbox_agreement', asset.type);
+  check('协议版本取自原文', asset.version && asset.version === version,
+    `${asset.version} vs ${version}`);
+  check('contentHash 等于原文 SHA-256', asset.contentHash === sha256Hex(text),
+    `${asset.contentHash?.slice(0, 12)} vs ${sha256Hex(text).slice(0, 12)}`);
+  check('文本非空', typeof asset.text === 'string' && asset.text.length > 1000,
+    `length=${asset.text?.length}`);
+}
+
+// ═══════════════════════════════════════════════════════════
+// B. 判定规则决策表
+// ═══════════════════════════════════════════════════════════
+
+const HASH_LF = 'a'.repeat(64);
+const HASH_CRLF = 'b'.repeat(64);
+
+function assertGateRules() {
+  console.log('\n[B] AgreementGate 判定规则');
+
+  // B1. 在线 + 服务端记录=当前版本 → 放行
+  let v = evaluateAgreement({
+    type: 'image_toolbox_agreement',
+    latest: { agreementVersion: '2026.11.02', contentHash: HASH_LF },
+    mine: { accepted: true, acceptedVersion: '2026.11.02' },
+    local: { version: '2026.11.02', contentHash: HASH_LF, rawContentHash: HASH_CRLF, text: 'TEXT', textSource: 'builtin' }
+  });
+  check('已确认当前版本 → ok/放行', v.status === AGREEMENT_STATUS.OK && v.released === true,
+    `${v.status}/${v.released}`);
+
+  // B2. 在线 + 服务端记录=旧版本 → 需确认 outdated
+  v = evaluateAgreement({
+    type: 'image_toolbox_agreement',
+    latest: { agreementVersion: '2026.12.01', contentHash: HASH_LF },
+    mine: { accepted: true, acceptedVersion: '2026.11.02' },
+    local: { version: '2026.12.01', contentHash: HASH_LF, text: 'TEXT', textSource: 'builtin' }
+  });
+  check('已确认旧版本 → need-accept/outdated',
+    v.status === AGREEMENT_STATUS.NEED_ACCEPT && v.reason === AGREEMENT_REASON.OUTDATED,
+    `${v.status}/${v.reason}`);
+
+  // B3. 在线 + 从未确认 → 需确认 never
+  v = evaluateAgreement({
+    type: 'image_toolbox_agreement',
+    latest: { agreementVersion: '2026.11.02', contentHash: HASH_LF },
+    mine: { accepted: false },
+    local: { version: '2026.11.02', contentHash: HASH_LF, text: 'TEXT', textSource: 'builtin' }
+  });
+  check('从未确认 → need-accept/never',
+    v.status === AGREEMENT_STATUS.NEED_ACCEPT && v.reason === AGREEMENT_REASON.NEVER,
+    `${v.status}/${v.reason}`);
+
+  // B4. 在线但 mine 接口失败 + 本地缓存=当前版本 → 降级放行（缓存仅作降级依据）
+  v = evaluateAgreement({
+    type: 'unified_account_agreement',
+    latest: { agreementVersion: '2026.11.02', contentHash: HASH_LF, content: 'REMOTE' },
+    mine: null,
+    local: { version: '2026.11.02', contentHash: HASH_LF, text: 'CACHE', textSource: 'cache' },
+    localAcceptedVersion: '2026.11.02'
+  });
+  check('mine 失败但本地缓存=当前版本 → 降级放行',
+    v.status === AGREEMENT_STATUS.OFFLINE_FALLBACK && v.released === true,
+    `${v.status}/${v.released}`);
+
+  // B5. 离线（latest 失败）+ 本地缓存=内置版本 → 降级放行
+  v = evaluateAgreement({
+    type: 'image_toolbox_agreement',
+    latest: null,
+    mine: null,
+    local: { version: '2026.11.02', contentHash: HASH_LF, text: 'TEXT', textSource: 'builtin' },
+    localAcceptedVersion: '2026.11.02'
+  });
+  check('离线 + 缓存=内置版本 → 降级放行',
+    v.status === AGREEMENT_STATUS.OFFLINE_FALLBACK && v.released === true && v.offline === true,
+    `${v.status}/${v.released}/${v.offline}`);
+
+  // B6. 离线 + 从未确认 + 有文本 → 需确认但可展示（图箱协议离线可判定）
+  v = evaluateAgreement({
+    type: 'image_toolbox_agreement',
+    latest: null,
+    mine: null,
+    local: { version: '2026.11.02', contentHash: HASH_LF, text: 'TEXT', textSource: 'builtin' }
+  });
+  check('离线 + 未确认 + 有内置文本 → 需确认且可展示',
+    v.released === false && v.confirmable === true && v.reason === AGREEMENT_REASON.NEVER,
+    `${v.released}/${v.confirmable}/${v.reason}`);
+
+  // B7. 离线 + 从未确认 + 无本地文本（统一协议没缓存）→ 不可确认，走「暂不」
+  v = evaluateAgreement({
+    type: 'unified_account_agreement',
+    latest: null,
+    mine: null,
+    local: null
+  });
+  check('离线 + 无文本 → 不可确认（confirmable=false）',
+    v.released === false && v.confirmable === false,
+    `${v.released}/${v.confirmable}`);
+
+  // B8. 本地缓存不是举证依据：mine 有记录且已同意当前版本时，本地旧缓存不能推翻
+  v = evaluateAgreement({
+    type: 'image_toolbox_agreement',
+    latest: { agreementVersion: '2026.11.02', contentHash: HASH_LF },
+    mine: { accepted: true, acceptedVersion: '2026.11.02' },
+    local: { version: '2026.11.02', contentHash: HASH_LF, text: 'TEXT', textSource: 'builtin' },
+    localAcceptedVersion: '2025.01.01'
+  });
+  check('服务端记录优先于本地缓存 → 放行',
+    v.released === true && v.acceptedVersion === '2026.11.02',
+    `${v.released}/${v.acceptedVersion}`);
+
+  // B9. readAcceptedVersion：accepted=false 一律视为未同意
+  check('accepted=false → 未同意',
+    readAcceptedVersion({ accepted: false, acceptedVersion: '2026.11.02' }) === null);
+
+  // B10. 哈希口径：服务端登记 LF 哈希、本地检出 CRLF → 等价（identical）
+  check('CRLF 口径命中 rawContentHash → identical',
+    compareContentHash(HASH_CRLF, { contentHash: HASH_LF, rawContentHash: HASH_CRLF }) === HASH_RELATION.IDENTICAL);
+  check('LF 口径命中 contentHash → identical',
+    compareContentHash(HASH_LF, { contentHash: HASH_LF, rawContentHash: HASH_CRLF }) === HASH_RELATION.IDENTICAL);
+  check('两套口径都未命中 → different',
+    compareContentHash('c'.repeat(64), { contentHash: HASH_LF, rawContentHash: HASH_CRLF }) === HASH_RELATION.DIFFERENT);
+  check('服务端无哈希 → unknown',
+    compareContentHash(null, { contentHash: HASH_LF, rawContentHash: HASH_CRLF }) === HASH_RELATION.UNKNOWN);
+
+  // B11. textMismatch：内容真的不同才告警，仅行尾不同不告警
+  const withCrlfServer = evaluateAgreement({
+    type: 'image_toolbox_agreement',
+    latest: { agreementVersion: '2026.11.02', contentHash: HASH_CRLF },
+    mine: { accepted: false },
+    local: { version: '2026.11.02', contentHash: HASH_LF, rawContentHash: HASH_CRLF, text: 'TEXT', textSource: 'builtin' }
+  });
+  check('仅行尾差异不标记 textMismatch', withCrlfServer.textMismatch === false,
+    `${withCrlfServer.textMismatch}`);
+
+  // B12. 汇总：一份未确认 → 不放行且在线服务受限
+  const summary = evaluateAgreements([
+    evaluateAgreement({
+      type: 'image_toolbox_agreement',
+      latest: { agreementVersion: '2026.11.02', contentHash: HASH_LF },
+      mine: { accepted: true, acceptedVersion: '2026.11.02' },
+      local: { version: '2026.11.02', contentHash: HASH_LF, text: 'TEXT', textSource: 'builtin' }
+    }),
+    evaluateAgreement({
+      type: 'unified_account_agreement',
+      latest: { agreementVersion: '2026.11.02', contentHash: HASH_LF, content: 'REMOTE' },
+      mine: { accepted: false },
+      local: null
+    })
+  ]);
+  check('一份未确认 → 整体不放行且 onlineBlocked',
+    summary.released === false && summary.onlineBlocked === true && summary.needConfirm.length === 1,
+    `${summary.released}/${summary.onlineBlocked}/${summary.needConfirm.length}`);
+}
+
+// ═══════════════════════════════════════════════════════════
+// C. 上报契约（fetch 注入，捕获真实请求形状）
+// ═══════════════════════════════════════════════════════════
+
+function jsonResponse(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    // identity-sdk 的默认请求适配器会遍历 response.headers（headers.forEach），
+    // mock 响应必须带一个可遍历的 headers，否则 SDK 的 token 刷新路径会炸
+    headers: new Map(),
+    text: async () => JSON.stringify(body)
+  };
+}
+
+/** 在 mock 期间替换全局 fetch，结束后恢复。返回调用记录与替换器。 */
+function installFetchMock(handler) {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    const record = { url: String(url), options: options || {} };
+    calls.push(record);
+    return handler(record, calls.length);
+  };
+  return {
+    calls,
+    restore() {
+      globalThis.fetch = original;
+    }
+  };
+}
+
+async function assertUploadContract() {
+  console.log('\n[C] 协议上报契约');
+
+  // C1. 图箱协议三方法的 URL / 请求体 / 鉴权头
+  const identity = new IdentityClient();
+  await identity.init();
+  await identity._sdk.saveTokens({ accessToken: 'at-1', refreshToken: 'rt-1' });
+
+  const mock = installFetchMock((record) => {
+    const url = record.url;
+    if (url.includes('/api/agreements/latest')) {
+      return jsonResponse(200, {
+        code: 'OK',
+        data: {
+          agreementType: 'image_toolbox_agreement',
+          agreementVersion: '2026.11.02',
+          contentHash: HASH_LF,
+          viewUrl: 'https://api.image-toolbox.moruteaven.com/agreements/view'
+        }
+      });
+    }
+    if (url.includes('/api/me/agreements?')) {
+      return jsonResponse(200, { code: 'OK', data: { accepted: false } });
+    }
+    return jsonResponse(200, { code: 'OK', data: { accepted: true, acceptedVersion: '2026.11.02' } });
+  });
+
+  try {
+    const latest = await identity.fetchLatestAgreement();
+    check('latest: GET /api/agreements/latest?type=',
+      mock.calls[0].url === 'https://api.image-toolbox.moruteaven.com/api/agreements/latest?type=image_toolbox_agreement',
+      mock.calls[0].url);
+    check('latest: 带版本与哈希', latest.agreementVersion === '2026.11.02' && latest.contentHash === HASH_LF);
+
+    const mine = await identity.getMyAgreement();
+    check('mine: GET /api/me/agreements?type=',
+      mock.calls[1].url === 'https://api.image-toolbox.moruteaven.com/api/me/agreements?type=image_toolbox_agreement',
+      mock.calls[1].url);
+    check('mine: 未确认归一化', mine.accepted === false);
+
+    let accepted = null;
+    let bodyKeys = null;
+    const authHeader = [];
+    globalThis.fetch = async (url, options) => {
+      const record = { url: String(url), options: options || {} };
+      mock.calls.push(record);
+      accepted = JSON.parse(record.options.body || '{}');
+      bodyKeys = Object.keys(accepted).sort().join(',');
+      authHeader.push(record.options.headers?.Authorization || null);
+      return jsonResponse(200, { code: 'OK', data: { accepted: true, acceptedVersion: '2026.11.02' } });
+    };
+
+    await identity.acceptAgreement({
+      version: '2026.11.02',
+      contentHash: HASH_LF,
+      platform: 'utools',
+      clientVersion: '3.0.1-dev'
+    });
+    check('accept: POST /api/me/agreements/acceptances',
+      mock.calls[2].url === 'https://api.image-toolbox.moruteaven.com/api/me/agreements/acceptances' && mock.calls[2].options.method === 'POST',
+      `${mock.calls[2].url} ${mock.calls[2].options.method}`);
+    check('accept: 请求体字段 agreementType/agreementVersion/contentHash/platform/clientVersion',
+      bodyKeys === 'agreementType,agreementVersion,clientVersion,contentHash,platform',
+      bodyKeys);
+    check('accept: 上报值取自入参', accepted.agreementVersion === '2026.11.02' && accepted.platform === 'utools');
+    check('accept: Bearer 鉴权头', authHeader[0] === 'Bearer at-1', authHeader[0]);
+  } finally {
+    mock.restore();
+  }
+
+  // C2. 401 → 刷新 → 重试（与 uploadAvatar 同一模式）
+  const identity2 = new IdentityClient();
+  await identity2.init();
+  await identity2._sdk.saveTokens({ accessToken: 'at-old', refreshToken: 'rt-old' });
+
+  const mock2 = installFetchMock((record, nth) => {
+    const url = record.url;
+    if (url.includes('/auth/refresh')) {
+      return jsonResponse(200, {
+        code: 'OK',
+        data: { accessToken: 'at-new', refreshToken: 'rt-new' }
+      });
+    }
+    if (nth === 1) {
+      return jsonResponse(401, { code: 'TOKEN_EXPIRED', message: 'token expired' });
+    }
+    return jsonResponse(200, { code: 'OK', data: { accepted: true, acceptedVersion: '2026.11.02' } });
+  });
+
+  try {
+    let retried = false;
+    try {
+      await identity2.acceptAgreement({ version: '2026.11.02', contentHash: HASH_LF, platform: 'web', clientVersion: '3.0.1-dev' });
+      retried = mock2.calls.length >= 3;
+    } catch (error) {
+      retried = false;
+      check('401 → 刷新 → 重试成功', false, `抛错 ${error.code}`);
+    }
+    check('401 → 刷新 → 重试成功', retried, `calls=${mock2.calls.length}`);
+    check('重试请求带新 token',
+      mock2.calls[2]?.options?.headers?.Authorization === 'Bearer at-new',
+      mock2.calls[2]?.options?.headers?.Authorization);
+    check('刷新调用的是 Identity /auth/refresh',
+      (mock2.calls[1]?.url || '').startsWith('https://identity.moruteaven.com/auth/refresh'),
+      mock2.calls[1]?.url);
+  } finally {
+    mock2.restore();
+  }
+
+  // C3. 409 原样上抛且带 status（AgreementService 据此自愈，UI 据此刷新弹窗）
+  const identity3 = new IdentityClient();
+  await identity3.init();
+  await identity3._sdk.saveTokens({ accessToken: 'at-1', refreshToken: 'rt-1' });
+  const mock3 = installFetchMock(() => jsonResponse(409, {
+    code: 'AGREEMENT_VERSION_MISMATCH',
+    message: 'hash mismatch'
+  }));
+  try {
+    let caught = null;
+    try {
+      await identity3.acceptAgreement({ version: '2026.11.02', contentHash: HASH_LF, platform: 'web', clientVersion: '3.0.1-dev' });
+    } catch (error) {
+      caught = error;
+    }
+    check('409 → 抛出且带 status=409', caught?.status === 409, `${caught?.status}/${caught?.code}`);
+    check('409 → 错误码透传 AGREEMENT_VERSION_MISMATCH', caught?.code === 'AGREEMENT_VERSION_MISMATCH', caught?.code);
+  } finally {
+    mock3.restore();
+  }
+}
+
+async function assertUnifiedContract() {
+  console.log('\n[C2] 统一账号协议契约（UnifiedAgreementClient）');
+
+  const identityStub = {
+    token: 'at-1',
+    refreshCount: 0,
+    getAccessToken() {
+      return this.token;
+    },
+    getIdentityBaseUrl() {
+      return 'https://identity.moruteaven.com';
+    },
+    async refresh() {
+      this.refreshCount += 1;
+      this.token = 'at-2';
+    },
+    async clearTokens() {
+      this.token = null;
+    }
+  };
+
+  const unified = new UnifiedAgreementClient({ identityClient: identityStub });
+  check('baseUrl 取自 IdentityClient', unified.baseUrl === 'https://identity.moruteaven.com', unified.baseUrl);
+
+  // 文本+哈希一致 → 正常返回并写缓存
+  const text = '《统一账号服务协议》全文内容。\n第二行。';
+  const hash = sha256Hex(text);
+  const mock = installFetchMock((record) => {
+    const url = record.url;
+    if (url.includes('/agreements/latest')) {
+      return jsonResponse(200, {
+        code: 'OK',
+        data: {
+          agreementType: 'unified_account_agreement',
+          agreementVersion: '2026.11.02',
+          contentHash: hash,
+          content: text
+        }
+      });
+    }
+    if (url.includes('/agreements/me')) {
+      return jsonResponse(200, { code: 'OK', data: { accepted: false } });
+    }
+    return jsonResponse(200, { code: 'OK', data: { accepted: true, acceptedVersion: '2026.11.02' } });
+  });
+
+  try {
+    const latest = await unified.fetchLatestAgreement();
+    check('latest: GET /agreements/latest?type=',
+      mock.calls[0].url === 'https://identity.moruteaven.com/agreements/latest?type=unified_account_agreement',
+      mock.calls[0].url);
+    check('latest: 返回版本与全文', latest.agreementVersion === '2026.11.02' && latest.content === text);
+    check('latest: 校验通过后写入文本缓存', readUnifiedText('2026.11.02') === text);
+
+    const mine = await unified.getMyAgreement();
+    check('mine: GET /agreements/me?type=',
+      mock.calls[1].url === 'https://identity.moruteaven.com/agreements/me?type=unified_account_agreement',
+      mock.calls[1].url);
+
+    await unified.acceptAgreement({
+      type: 'unified_account_agreement',
+      version: '2026.11.02',
+      contentHash: hash,
+      platform: 'web',
+      clientVersion: '3.0.1-dev'
+    });
+
+    const postRecord = mock.calls.find((c) => c.url.includes('/agreements/acceptances'));
+    check('accept: POST /agreements/acceptances 存在', !!postRecord);
+    const body = JSON.parse(postRecord?.options?.body || '{}');
+    check('accept: 请求体字段与图箱侧同构',
+      body.agreementType === 'unified_account_agreement' && body.agreementVersion === '2026.11.02'
+      && body.platform === 'web' && body.clientVersion === '3.0.1-dev',
+      JSON.stringify(body));
+    check('accept: Bearer 鉴权头', postRecord?.options?.headers?.Authorization === 'Bearer at-1');
+
+    // 文本与哈希不一致 → 拒绝展示
+    const bad = new UnifiedAgreementClient({
+      identityClient: identityStub,
+      fetchImpl: async () => jsonResponse(200, {
+        code: 'OK',
+        data: { agreementVersion: '2026.12.01', contentHash: 'f'.repeat(64), content: '被篡改的文本' }
+      })
+    });
+    let mismatch = null;
+    try {
+      await bad.fetchLatestAgreement();
+    } catch (error) {
+      mismatch = error;
+    }
+    check('文本与哈希不一致 → AGREEMENT_CONTENT_HASH_MISMATCH',
+      mismatch?.code === 'AGREEMENT_CONTENT_HASH_MISMATCH', mismatch?.code);
+  } finally {
+    mock.restore();
+  }
+
+  // 401 → 借 IdentityClient 的刷新能力重试
+  const retry = new UnifiedAgreementClient({
+    identityClient: identityStub,
+    fetchImpl: async (url, options) => {
+      if (String(options?.headers?.Authorization || '').includes('at-1')) {
+        return jsonResponse(401, { code: 'TOKEN_EXPIRED', message: 'expired' });
+      }
+      return jsonResponse(200, { code: 'OK', data: { accepted: true, acceptedVersion: '2026.11.02' } });
+    }
+  });
+  const result = await retry.getMyAgreement();
+  check('401 → 刷新后重试', identityStub.refreshCount === 1 && result.accepted === true,
+    `refresh=${identityStub.refreshCount}`);
+}
+
+// ═══════════════════════════════════════════════════════════
+// D. 服务层：降级、补偿、缓存纪律
+// ═══════════════════════════════════════════════════════════
+
+function clearAgreementCaches() {
+  removeCache(AGREEMENT_CACHE_KEYS.pending);
+  removeCache(AGREEMENT_CACHE_KEYS.accepted('image_toolbox_agreement'));
+  removeCache(AGREEMENT_CACHE_KEYS.accepted('unified_account_agreement'));
+  for (const version of listUnifiedTextVersions()) {
+    removeCache(AGREEMENT_CACHE_KEYS.unifiedText(version));
+  }
+}
+
+function makeFakeBackend({ latestFail = false, mineFail = false, acceptError = null } = {}) {
+  const calls = { latest: 0, mine: 0, accept: [] };
+  return {
+    calls,
+    async fetchLatestAgreement(type) {
+      calls.latest += 1;
+      if (latestFail) {
+        throw { code: 'NETWORK_ERROR', message: 'offline' };
+      }
+      const data = {
+        agreementVersion: '2026.11.02',
+        contentHash: HASH_LF,
+        viewUrl: `https://backend.example/${type}`
+      };
+      if (type === 'unified_account_agreement') {
+        data.content = '《统一账号服务协议》全文内容。\n第二行。';
+      }
+      return data;
+    },
+    async getMyAgreement() {
+      calls.mine += 1;
+      if (mineFail) {
+        throw { code: 'NETWORK_ERROR', message: 'offline' };
+      }
+      return { accepted: false };
+    },
+    async acceptAgreement(payload) {
+      calls.accept.push(payload);
+      if (acceptError) {
+        throw acceptError;
+      }
+      return { accepted: true, acceptedVersion: payload.version };
+    }
+  };
+}
+
+async function assertServiceBehaviour() {
+  console.log('\n[D] AgreementService 降级与补偿');
+
+  clearAgreementCaches();
+
+  // D1. 双端在线、从未确认 → 两份都需确认，图箱份可用内置文本确认
+  const backendImage = makeFakeBackend();
+  const backendUnified = makeFakeBackend();
+  const service = new AgreementService({
+    identityClient: backendImage,
+    unifiedClient: backendUnified,
+    host: { platform: { id: 'utools', appVersion: '3.0.1-dev' } }
+  });
+  let report = await service.check();
+  check('首次判定 → 两份 need-accept', report.needConfirm.length === 2 && report.onlineBlocked === true,
+    `${report.needConfirm.length}`);
+  check('图箱份可离线判定（confirmable）',
+    report.items[0].confirmable === true && report.items[0].textSource === 'builtin',
+    `${report.items[0].confirmable}/${report.items[0].textSource}`);
+  check('上报口径来自 HostAdapter', service.platformId === 'utools' && service.clientVersion === '3.0.1-dev');
+
+  // D2. 双端离线、无任何缓存 → 图箱份降级为可判定，统一份不可判定 → 汇总不放行
+  const offlineImage = makeFakeBackend({ latestFail: true, mineFail: true });
+  const offlineUnified = makeFakeBackend({ latestFail: true, mineFail: true });
+  const offlineService = new AgreementService({
+    identityClient: offlineImage,
+    unifiedClient: offlineUnified,
+    host: { platform: { id: 'utools', appVersion: '3.0.1-dev' } }
+  });
+  report = await offlineService.check();
+  check('离线 → offline 标记', report.offline === true);
+  check('离线 + 无缓存 → 图箱份需确认、统一份不可确认',
+    report.items[0].confirmable === true && report.items[1].confirmable === false && report.released === false,
+    `${report.items[0].confirmable}/${report.items[1].confirmable}/${report.released}`);
+
+  // D3. 离线 + 本地缓存已同意 → 降级放行（不死锁，本地编辑可用）
+  writeAcceptedVersion('image_toolbox_agreement', '2026.11.02');
+  writeAcceptedVersion('unified_account_agreement', '2026.11.02');
+  report = await offlineService.check();
+  check('离线 + 双份缓存=当前版本 → 放行',
+    report.released === true && report.onlineBlocked === false,
+    `${report.released}/${report.onlineBlocked}`);
+  check('降级放行不打扰用户（不进 needConfirm）', report.needConfirm.length === 0);
+  clearAgreementCaches();
+
+  // D4. 上报网络失败 → 入待补偿队列；恢复联网后幂等补报并清队列
+  const failingBackend = makeFakeBackend({ acceptError: { code: 'NETWORK_ERROR', message: 'offline' } });
+  const failingService = new AgreementService({
+    identityClient: failingBackend,
+    unifiedClient: makeFakeBackend({ acceptError: { code: 'NETWORK_ERROR', message: 'offline' } }),
+    host: { platform: { id: 'utools', appVersion: '3.0.1-dev' } }
+  });
+  report = await failingService.check();
+  let enqueued = false;
+  try {
+    await failingService.submit(report.items[0]);
+  } catch {}
+  enqueued = readPendingAcceptances().some((p) => p.type === 'image_toolbox_agreement' && p.version === '2026.11.02');
+  check('网络失败 → 待补偿队列', enqueued === true, JSON.stringify(readPendingAcceptances()));
+
+  const healedBackend = makeFakeBackend();
+  const healedService = new AgreementService({
+    identityClient: healedBackend,
+    unifiedClient: makeFakeBackend(),
+    host: { platform: { id: 'utools', appVersion: '3.0.1-dev' } }
+  });
+  const retryResult = await healedService.retryPending();
+  check('恢复联网 → 补报成功并清队列',
+    retryResult.succeeded === 1 && readPendingAcceptances().length === 0,
+    `${retryResult.succeeded}/${readPendingAcceptances().length}`);
+  check('补报后写入本地缓存（降级依据）',
+    readCachedAcceptedVersion('image_toolbox_agreement') === '2026.11.02');
+  check('补报请求体与首次上报同构（AgreementService 侧口径）',
+    healedBackend.calls.accept[0]?.type === 'image_toolbox_agreement'
+    && healedBackend.calls.accept[0]?.version === '2026.11.02'
+    && healedBackend.calls.accept[0]?.platform === 'utools',
+    JSON.stringify(healedBackend.calls.accept[0] || {}));
+
+  // D5. 409 不入补偿队列（等自愈流程重新判定，而不是重放同一个失败请求）
+  const conflictBackend = makeFakeBackend({ acceptError: { code: 'AGREEMENT_VERSION_MISMATCH', message: 'hash', status: 409 } });
+  const conflictService = new AgreementService({
+    identityClient: conflictBackend,
+    unifiedClient: makeFakeBackend(),
+    host: { platform: { id: 'utools', appVersion: '3.0.1-dev' } }
+  });
+  const freshReport = await conflictService.check();
+  let conflictThrown = false;
+  try {
+    await conflictService.submit(freshReport.items[0]);
+  } catch (error) {
+    conflictThrown = error?.status === 409;
+  }
+  check('409 → 原样上抛且不入补偿队列',
+    conflictThrown && readPendingAcceptances().length === 0,
+    `${conflictThrown}/${readPendingAcceptances().length}`);
+
+  // D6. 上报成功 → 服务端确认后写本地缓存
+  const okBackend = makeFakeBackend();
+  const okService = new AgreementService({
+    identityClient: okBackend,
+    unifiedClient: makeFakeBackend(),
+    host: { platform: { id: 'utools', appVersion: '3.0.1-dev' } }
+  });
+  const okReport = await okService.check();
+  await okService.submit(okReport.items[0]);
+  check('上报成功 → 写本地缓存',
+    readCachedAcceptedVersion('image_toolbox_agreement') === '2026.11.02',
+    readCachedAcceptedVersion('image_toolbox_agreement'));
+
+  clearAgreementCaches();
+}
+
+// ═══════════════════════════════════════════════════════════
+// E. 源码级结构断言（接线、弹窗可交互性、缓存键、门禁接线）
+// ═══════════════════════════════════════════════════════════
+
+function assertSourceStructure() {
+  console.log('\n[E] 源码级结构断言');
+
+  const shell = readFile('core/src/app/EditorShell.js');
+  const app = readFile('core/src/app/App.js');
+  const identityClientSrc = readFile('core/src/identity/IdentityClient.js');
+  const unifiedSrc = readFile('core/src/identity/UnifiedAgreementClient.js');
+  const cacheSrc = readFile('core/src/identity/agreementCache.js');
+  const gateSrc = readFile('core/src/identity/AgreementGate.js');
+  const serviceSrc = readFile('core/src/identity/AgreementService.js');
+  const accountPage = readFile('core/src/ui/AccountPage.js');
+  const toolbar = readFile('core/src/ui/Toolbar.js');
+  const buildScript = readFile('scripts/build.mjs');
+
+  // E1. 弹窗可交互性：确认按钮初始禁用，勾选后才可用
+  check('弹窗：同意按钮初始 disabled', /data-role="accept"[^>]*disabled/.test(shell));
+  check('弹窗：每份协议独立勾选文案', shell.includes('我已阅读并同意'));
+  check('弹窗：Esc 视作「暂不」（不锁死用户）', shell.includes("event?.key !== 'Escape'"));
+  check('弹窗：协议正文走 textContent（远程文本不进 innerHTML）',
+    shell.includes('textEl.textContent = item.text')
+    && !/innerHTML\s*=\s*[`'"][^`'"]*\$\{item\./.test(shell));
+  check('弹窗：点遮罩不产生决定', !/backdrop[^>]*data-modal-action/.test(shell));
+  check('弹窗：closeAgreementModal 可被编排层调用', shell.includes('closeAgreementModal()'));
+  check('弹窗：动作 promise 可重复等待（409 自愈需要）', shell.includes('nextAction'));
+
+  // E2. App 接线
+  check('App: 构造 AgreementService', app.includes('new AgreementService('));
+  check('App: 订阅登录成功事件', app.includes("'account:loginSuccess'"));
+  check('App: 订阅退出登录事件且复位协议状态',
+    /eventBus\.on\('account:logout',\s*\(\)\s*=>\s*this\._resetAgreementGate\(\)\)/.test(app));
+  check('App: 打开协议弹窗', app.includes('openAgreementModal('));
+  check('App: 409 自愈分支存在', app.includes('status === 409'));
+  check('App: 「暂不」分支存在', app.includes("'deferred'"));
+  check('App: 拒绝分支存在', app.includes("'declined'"));
+  check('App: IdentityClient 单实例注入 Toolbar/AccountPage',
+    app.includes('new Toolbar(mounts.toolbar, this.toolManager, this.hostAdapter, this.identityClient)')
+    && /new AccountPage\([\s\S]*?this\.identityClient\s*\n\s*\)/.test(app));
+  check('App: 广播 agreement:stateChanged', app.includes("'agreement:stateChanged'"));
+
+  // E3. IdentityClient 契约（图箱协议）
+  check('IdentityClient: latest 接口路径', identityClientSrc.includes('/api/agreements/latest?type='));
+  check('IdentityClient: mine 接口路径', identityClientSrc.includes('/api/me/agreements?type='));
+  check('IdentityClient: acceptances 接口路径', identityClientSrc.includes('/api/me/agreements/acceptances'));
+  check('IdentityClient: 上报体含 platform/clientVersion',
+    /platform,\s*\n\s*clientVersion/.test(identityClientSrc));
+  check('IdentityClient: 暴露 getAccessToken 供复用', identityClientSrc.includes('getAccessToken()'));
+
+  // E4. UnifiedAgreementClient 契约（统一账号协议）
+  check('UnifiedAgreementClient: latest 接口路径', unifiedSrc.includes('/agreements/latest?type='));
+  check('UnifiedAgreementClient: mine 接口路径', unifiedSrc.includes('/agreements/me?type='));
+  check('UnifiedAgreementClient: acceptances 接口路径', unifiedSrc.includes('/agreements/acceptances'));
+  check('UnifiedAgreementClient: 文本哈希复算校验', unifiedSrc.includes('AGREEMENT_CONTENT_HASH_MISMATCH'));
+
+  // E5. 缓存键与纪律
+  check('缓存键: agreement_accepted_{type}', cacheSrc.includes('`agreement_accepted_${type}`'));
+  check('缓存键: unified_agreement_text_{version}', cacheSrc.includes('`unified_agreement_text_${version}`'));
+  check('缓存键: 待补偿队列', cacheSrc.includes("'agreement_pending_acceptances'"));
+  check('缓存经 DomPort 存储（非 UI 层禁直读 localStorage）', cacheSrc.includes('getDomPort()?.getStorage?.()'));
+
+  // E6. 判定层与服务层
+  check('AgreementGate: 三态口径齐备',
+    gateSrc.includes("OK: 'ok'") && gateSrc.includes("NEED_ACCEPT: 'need-accept'")
+    && gateSrc.includes("OFFLINE_FALLBACK: 'offline-fallback'"));
+  check('AgreementService: 使用生成模块', serviceSrc.includes('./generated/imageToolboxAgreement.js'));
+  check('AgreementService: 待补偿队列入口', serviceSrc.includes('enqueuePendingAcceptance'));
+
+  // E7. 登录态事件
+  check('AccountPage: 注入共享 IdentityClient',
+    accountPage.includes('this._identity = identity || new IdentityClient()'));
+  check('AccountPage: 登录成功广播（两条登录路径）',
+    (accountPage.match(/eventBus\.emit\('account:loginSuccess'\)/g) || []).length >= 2);
+  check('AccountPage: 退出登录广播', accountPage.includes("eventBus.emit('account:logout')"));
+  check('Toolbar: 注入共享 IdentityClient', toolbar.includes('this._identity = identity || new IdentityClient()'));
+
+  // E8. 门禁接线（生成器 + 本门禁都要被构建调用）
+  check('build: 协议资源一致性检查（--check）',
+    /generate-agreement-asset\.mjs['"],\s*'--check'/.test(buildScript.replace(/\n\s*/g, ' ')) ||
+    (buildScript.includes('generate-agreement-asset.mjs') && buildScript.includes("'--check'")));
+  check('build: 协议确认门禁已接线', buildScript.includes("node('verify-agreement-gate.mjs')"));
+}
+
+// ═══════════════════════════════════════════════════════════
+// 变异自检：证明上面的断言能被证伪
+// ═══════════════════════════════════════════════════════════
+
+const MUTATIONS = [
+  {
+    name: 'M1 内置资源哈希被改动',
+    file: 'core/src/identity/generated/imageToolboxAgreement.js',
+    from: '"contentHash": "9',
+    to: '"contentHash": "8',
+    skipIfMissing: true
+  },
+  {
+    name: 'M2 过期判定误报为「从未同意」',
+    file: 'core/src/identity/AgreementGate.js',
+    from: 'reason = AGREEMENT_REASON.OUTDATED;',
+    to: 'reason = AGREEMENT_REASON.NEVER;'
+  },
+  {
+    name: 'M3 弹窗勾选文案丢失',
+    file: 'core/src/app/EditorShell.js',
+    from: '我已阅读并同意',
+    to: '已阅读'
+  },
+  {
+    name: 'M4 上报路径漂移',
+    file: 'core/src/identity/IdentityClient.js',
+    from: "'/api/me/agreements/acceptances'",
+    to: "'/api/me/agreements/accept'"
+  },
+  {
+    name: 'M5 退出登录不再复位协议状态',
+    file: 'core/src/app/App.js',
+    from: "eventBus.on('account:logout', () => this._resetAgreementGate())",
+    to: "eventBus.on('account:logout', () => {})"
+  },
+  {
+    name: 'M6 网络失败不再入补偿队列',
+    file: 'core/src/identity/AgreementService.js',
+    from: 'enqueuePendingAcceptance({ type: verdict.type, version, contentHash });',
+    to: ';'
+  }
+];
+
+function runSelfCheck() {
+  console.log('\n[F] 变异自检（证明断言可证伪）');
+  let allCaught = true;
+
+  for (const mutation of MUTATIONS) {
+    const target = path.join(ROOT, mutation.file);
+    const original = fs.readFileSync(target);
+    const originalText = original.toString('utf8');
+
+    if (mutation.skipIfMissing && !originalText.includes(mutation.from)) {
+      // 生成模块的哈希前缀可能变化，退化为「替换哈希开头一个字符」
+      const hashMatch = /"contentHash": "([0-9a-f]{4})/.exec(originalText);
+      if (!hashMatch) {
+        console.log(`  ❌ ${mutation.name} — 找不到变异锚点`);
+        allCaught = false;
+        continue;
+      }
+      mutation.from = `"contentHash": "${hashMatch[1]}`;
+      mutation.to = `"contentHash": "${hashMatch[1].slice(0, 3)}${hashMatch[1].slice(3) === 'a' ? 'b' : 'a'}`;
+    }
+
+    if (!originalText.includes(mutation.from)) {
+      console.log(`  ❌ ${mutation.name} — 变异锚点失效（重构后必须同步本脚本，静默失效的自验比没有更危险）`);
+      allCaught = false;
+      continue;
+    }
+
+    try {
+      fs.writeFileSync(target, Buffer.from(originalText.replace(mutation.from, mutation.to), 'utf8'));
+      const result = spawnSync(process.execPath, [SELF, '--no-self-check'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        timeout: 120000
+      });
+      if (result.status === 0) {
+        console.log(`  ❌ ${mutation.name} — 变异未被捕获：断言是空洞的`);
+        allCaught = false;
+      } else {
+        console.log(`  ✅ ${mutation.name} — 被捕获（exit ${result.status}）`);
+      }
+    } finally {
+      // 字节级恢复：变异前的原始 Buffer 原样写回
+      fs.writeFileSync(target, original);
+    }
+  }
+
+  // 恢复后必须全绿，否则说明恢复不彻底
+  const restore = spawnSync(process.execPath, [SELF, '--no-self-check'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: 120000
+  });
+  if (restore.status !== 0) {
+    console.log('  ❌ 变异恢复后断言未全绿 —— 恢复不彻底，请检查 worktree 状态');
+    allCaught = false;
+  } else {
+    console.log('  ✅ 变异恢复后断言全绿（源文件逐字节复原）');
+  }
+
+  return allCaught;
+}
+
+// ═══════════════════════════════════════════════════════════
+// 主流程
+// ═══════════════════════════════════════════════════════════
+
+const selfCheck = !process.argv.includes('--no-self-check');
+
+assertBuiltinAsset();
+assertGateRules();
+await assertUploadContract();
+await assertUnifiedContract();
+await assertServiceBehaviour();
+assertSourceStructure();
+
+console.log(`\n断言 ${passed} 项通过，${failures.length} 项失败`);
+
+let selfCheckOk = true;
+if (selfCheck && failures.length === 0) {
+  clearAgreementCaches();
+  selfCheckOk = runSelfCheck();
+  clearAgreementCaches();
+}
+
+if (failures.length > 0) {
+  console.log('\n失败项:');
+  for (const failure of failures) {
+    console.log(`  - ${failure.name}${failure.detail ? ` — ${failure.detail}` : ''}`);
+  }
+}
+
+if (failures.length > 0 || !selfCheckOk) {
+  process.exit(1);
+}
+
+console.log('✅ 协议确认门禁通过');

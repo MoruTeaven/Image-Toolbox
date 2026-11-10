@@ -41,6 +41,11 @@ import { initTheme } from '../utils/theme.js';
 
 import EditorShell from './EditorShell.js';
 
+import IdentityClient from '../identity/IdentityClient.js';
+import UnifiedAgreementClient from '../identity/UnifiedAgreementClient.js';
+import AgreementService from '../identity/AgreementService.js';
+import { AGREEMENT_TYPES } from '../identity/AgreementGate.js';
+
 import { createBrowserDomPort, setDomPort } from '../ports/DomPort.js';
 import { setPreferenceHost, getPreference } from '../utils/preferences.js';
 import { setClipboardHost } from '../ports/ClipboardPort.js';
@@ -49,6 +54,12 @@ import { setColorHost } from '../ports/ColorPort.js';
 
 const IMAGE_ACCEPT = '.ora,.psd,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,image/*,application/zip';
 const EDITOR_WINDOW_HEIGHT = 560;
+
+/** 弹窗里展示的协议标题（判定层的 type 是内部标识，不该直接展示给用户）。 */
+const AGREEMENT_TITLES = {
+  [AGREEMENT_TYPES.IMAGE_TOOLBOX]: '图片工具箱用户服务协议',
+  [AGREEMENT_TYPES.UNIFIED_ACCOUNT]: '统一账号服务协议'
+};
 
 class App {
   constructor(HostAdapter) {
@@ -121,6 +132,18 @@ class App {
       this.hostAdapter = new this.HostAdapter();
       this._injectHostCapabilities(this.hostAdapter);
 
+      // 4.5 身份客户端与协议确认编排。
+      //      IdentityClient 只创建一份：AccountPage / Toolbar / AgreementService
+      //      共享同一实例，登录态（token、已同意记录）才不会出现两套真相。
+      this.identityClient = new IdentityClient();
+      this.agreementService = new AgreementService({
+        identityClient: this.identityClient,
+        unifiedClient: new UnifiedAgreementClient({ identityClient: this.identityClient }),
+        host: this.hostAdapter
+      });
+      this._agreementState = null;
+      this._agreementGateRunning = false;
+
       // 5. 初始化工具管理器（注入 host adapter）
       this.toolManager = new ToolManager(this.canvasManager, this.historyManager, {
         host: this.hostAdapter
@@ -129,7 +152,7 @@ class App {
       // 6. 初始化 UI 组件 —— 挂载点由 shell 统一解析
       const mounts = this.shell.getMountPoints();
 
-      this.toolbar = new Toolbar(mounts.toolbar, this.toolManager, this.hostAdapter);
+      this.toolbar = new Toolbar(mounts.toolbar, this.toolManager, this.hostAdapter, this.identityClient);
       this.optionsBar = new OptionsBar(mounts.optionsBar, this.toolManager);
       // SidePanelTabs._render() 会动态写入 #property-panel / #layer-panel，
       // 这两个挂载点必须在它构造之后才能取到。
@@ -148,7 +171,8 @@ class App {
         mounts.accountPage,
         mounts.appRoot,
         this.sidePanelTabs,
-        this.hostAdapter
+        this.hostAdapter,
+        this.identityClient
       );
 
       // 7. 绑定全局事件
@@ -160,9 +184,255 @@ class App {
       // 9. 检查是否有外部传入的图片源
       this._checkExternalSource();
 
+      // 10. 协议确认检查（登录过的用户才需要；异步执行，不阻塞画布初始化）
+      this._runAgreementGate().catch((err) => {
+        console.warn('[App] 协议确认检查失败:', err);
+      });
+
       console.log('[App] 图片工具箱初始化完成');
     } catch (err) {
       console.error('[App] 初始化失败:', err);
+    }
+  }
+
+  // ═══════════════════════════════════════
+  // 协议确认（AgreementGate 编排）
+  // ═══════════════════════════════════════
+  //
+  // 判定规则在 core/src/identity/AgreementGate.js（纯逻辑），
+  // 网络与补偿在 AgreementService，界面在 EditorShell.openAgreementModal。
+  // 本层只做流程编排：什么时候查、什么时候弹、用户选了之后做什么。
+
+  /**
+   * 跑一次协议确认流程（启动时与每次登录成功后调用）。
+   *
+   * 未登录直接返回——协议确认只在登录态下有意义。
+   * 已登录且存在未确认协议时弹出授权弹窗；全部确认通过则静默放行。
+   */
+  async _runAgreementGate() {
+    if (this._destroyed || !this.agreementService || this._agreementGateRunning) {
+      return;
+    }
+
+    // 启动检查与登录事件可能撞在一起，只跑一次
+    try {
+      await this.identityClient?.init();
+    } catch {}
+    if (this._destroyed || !this.identityClient?.isAuthenticated()) {
+      return;
+    }
+
+    this._agreementGateRunning = true;
+    try {
+      const report = await this.agreementService.check();
+      this._applyAgreementState(report);
+      if (report?.released) {
+        return;
+      }
+      await this._openAgreementFlow(report);
+    } finally {
+      this._agreementGateRunning = false;
+    }
+  }
+
+  /**
+   * 打开授权弹窗并处理用户的决定（同意 / 暂不 / 拒绝）。
+   * @param {object} report AgreementService.check() 的结果
+   */
+  async _openAgreementFlow(report) {
+    let pending = this._pendingAgreementItems(report);
+    if (pending.length === 0) {
+      // 没有任何可展示的协议内容（通常是离线且统一账号协议无本地缓存）：
+      // 不弹窗，只限制在线服务；本地编辑不受影响，恢复联网后自动补报。
+      eventBus.emit('toast:show', {
+        message: '暂时无法获取协议内容，登录与在线服务暂不可用；本地编辑不受影响',
+        type: 'error'
+      });
+      return;
+    }
+
+    const controller = this.shell.openAgreementModal({
+      items: this._toModalAgreementItems(pending),
+      notice: report?.offline ? '当前处于离线状态，确认结果将在恢复联网后自动补报。' : '',
+      openUrl: (url) => this._openExternalUrl(url)
+    });
+
+    for (;;) {
+      const action = await controller.nextAction();
+      if (action === 'closed') {
+        return;
+      }
+
+      if (action === 'deferred') {
+        // 「暂不」：本地编辑继续可用，在线服务受限（策划 §6.2）
+        this._setAgreementOnlineBlocked(true);
+        eventBus.emit('toast:show', {
+          message: '已暂不确认协议：本地编辑可用，登录与在线服务暂不可用',
+          type: 'error'
+        });
+        return;
+      }
+
+      if (action === 'declined') {
+        await this._logoutForAgreementDecline();
+        return;
+      }
+
+      if (action !== 'accepted') {
+        return;
+      }
+
+      controller.setBusy(true);
+      // 两份协议并发上报，互不回滚：一份失败不影响另一份的确认结果
+      const settled = await Promise.allSettled(
+        pending.map((item) => this.agreementService.submit(item))
+      );
+      const rejected = settled
+        .map((result, index) => ({ result, item: pending[index] }))
+        .filter((entry) => entry.result.status === 'rejected');
+
+      if (rejected.length === 0) {
+        const fresh = await this.agreementService.check();
+        this._applyAgreementState(fresh);
+        controller.close();
+        if (fresh?.released) {
+          eventBus.emit('toast:show', { message: '协议已确认，感谢配合', type: 'success' });
+          return;
+        }
+        // 还有没确认完的（例如统一账号协议此刻拿不到文本）
+        const remaining = this._pendingAgreementItems(fresh);
+        if (remaining.length > 0) {
+          await this._openAgreementFlow(fresh);
+        } else {
+          eventBus.emit('toast:show', {
+            message: '部分协议暂时无法确认，在线服务暂不可用；本地编辑不受影响',
+            type: 'error'
+          });
+        }
+        return;
+      }
+
+      // 409 = 服务端登记的版本/哈希与本地上报的不一致：
+      // 重新拉取该份最新版本并刷新弹窗，要求重新勾选。
+      // 客户端绝不自行「猜」一个能过审的哈希。
+      const conflict = rejected.find((entry) => entry.result.reason?.status === 409);
+      if (conflict) {
+        const fresh = await this.agreementService.refreshOne(conflict.item.type);
+        pending = pending
+          .map((item) => (item.type === fresh.type ? fresh : item))
+          .filter((item) => item.status !== 'ok' && item.confirmable);
+        if (pending.length === 0) {
+          controller.close();
+          const freshReport = await this.agreementService.check();
+          this._applyAgreementState(freshReport);
+          return;
+        }
+        controller.update({
+          items: this._toModalAgreementItems(pending),
+          notice: '协议内容已更新，请重新阅读并勾选后确认。'
+        });
+        continue;
+      }
+
+      controller.setBusy(false);
+      controller.setError(this._describeAgreementError(rejected[0].result.reason));
+      // 停留在弹窗，等待用户重试 / 暂不 / 退出登录
+    }
+  }
+
+  /** 从判定报告里取「需要用户处理且能展示」的协议条目。 */
+  _pendingAgreementItems(report) {
+    const items = Array.isArray(report?.items) ? report.items : [];
+    return items.filter((item) => item.status !== 'ok' && item.confirmable);
+  }
+
+  /** 把判定条目转成弹窗条目（内部 type 不直接展示，换成人读的标题）。 */
+  _toModalAgreementItems(items) {
+    return items.map((item) => ({
+      type: item.type,
+      title: AGREEMENT_TITLES[item.type] || item.type,
+      version: item.version,
+      text: item.text,
+      viewUrl: item.viewUrl,
+      status: item.status,
+      textStale: item.textStale,
+      textMismatch: item.textMismatch
+    }));
+  }
+
+  /** 记录并向外广播协议确认状态（online service 是否受限）。 */
+  _applyAgreementState(report) {
+    this._agreementState = report;
+    eventBus.emit('agreement:stateChanged', {
+      released: !!(report?.released),
+      onlineBlocked: !!(report?.onlineBlocked),
+      offline: !!(report?.offline)
+    });
+  }
+
+  /** 用户点了「暂不」：只置在线受限状态，本地编辑不受影响。 */
+  _setAgreementOnlineBlocked(flag) {
+    this._agreementState = { released: false, onlineBlocked: !!flag, offline: false, items: [] };
+    eventBus.emit('agreement:stateChanged', {
+      released: false,
+      onlineBlocked: !!flag,
+      offline: false
+    });
+  }
+
+  /** 退出登录：复位协议确认状态并关掉还开着的授权弹窗。 */
+  _resetAgreementGate() {
+    this._agreementState = null;
+    this.shell.closeAgreementModal();
+    eventBus.emit('agreement:stateChanged', { released: false, onlineBlocked: false, offline: false });
+  }
+
+  /** 用户明确拒绝协议：退出登录（确认记录保留在服务端，下次登录重新判定）。 */
+  async _logoutForAgreementDecline() {
+    try {
+      await this.identityClient?.logout?.();
+    } catch {}
+    this._agreementState = null;
+    eventBus.emit('account:profileChanged', null);
+    eventBus.emit('agreement:stateChanged', { released: false, onlineBlocked: false, offline: false });
+    eventBus.emit('toast:show', {
+      message: '已退出登录：同意用户协议后才能使用登录与在线服务',
+      type: 'error'
+    });
+  }
+
+  /** 把上报/网络失败翻译成用户能读懂的一句话。 */
+  _describeAgreementError(error) {
+    const status = error?.status;
+    const code = error?.code;
+    if (status === 409 || code === 'AGREEMENT_VERSION_MISMATCH') {
+      return '协议版本已更新，请重新阅读并勾选。';
+    }
+    if (status === 401 || code === 'UNAUTHORIZED') {
+      return '登录状态已失效，请重新登录后再确认协议。';
+    }
+    if (code === 'AGREEMENT_CONTENT_HASH_MISMATCH') {
+      return '协议内容校验失败，请稍后重试或使用「在线查看」。';
+    }
+    if (!status) {
+      return '网络不可用，暂时无法提交确认。本地编辑不受影响，恢复联网后会自动补报。';
+    }
+    return error?.message || '确认失败，请稍后重试。';
+  }
+
+  /** 在新窗口打开外链：优先宿主能力，失败退回浏览器窗口。 */
+  _openExternalUrl(url) {
+    if (!url) {
+      return;
+    }
+    let opened = false;
+    try {
+      opened = this.hostAdapter?.system?.openExternal?.(url) === true;
+    } catch {
+      opened = false;
+    }
+    if (!opened) {
+      this.shell.openExternalUrl?.(url);
     }
   }
 
@@ -229,6 +499,19 @@ class App {
         this.canvasManager?.zoomOut();
         this._updateZoomLabel();
       })
+    );
+
+    // ═══ 登录态 → 协议确认 ═══
+    //
+    // 登录成功立刻跑一次判定（在线服务放行前必须先确认协议）；
+    // 退出登录则复位状态并关掉还开着的授权弹窗（弹窗在登录态下才有意义）。
+    this._eventBusUnsubscribers.push(
+      eventBus.on('account:loginSuccess', () => {
+        this._runAgreementGate().catch((err) => {
+          console.warn('[App] 登录后的协议确认检查失败:', err);
+        });
+      }),
+      eventBus.on('account:logout', () => this._resetAgreementGate())
     );
 
     // ═══ 导出 ═══

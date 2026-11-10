@@ -81,6 +81,17 @@
  *      transparency vs JPEG background, viewport reset, enableRetinaScaling
  *      off, and the 16384px browser canvas edge clamp, plus a mutation
  *      self-check.
+ *  12. generate-agreement-asset.mjs --check + verify-agreement-gate.mjs - the
+ *      user-agreement confirmation chain: the built-in agreement asset must
+ *      match USER_AGREEMENT.md byte for byte (LF-normalized, hash recomputed),
+ *      AgreementGate's decision table must hold (ok / need-accept /
+ *      offline-fallback, cache only as a degradation basis), the three upload
+ *      endpoints on both backends must keep their contract (URL / body /
+ *      Bearer / 401 refresh-retry / 409 surfaced), offline submission must
+ *      queue for idempotent compensation instead of deadlocking local editing,
+ *      and the modal must keep its interactivity invariants (accept disabled
+ *      until every agreement is checked, Esc = defer). Carries a mutation
+ *      self-check that re-runs the whole suite in a child process.
  */
 
 import fs from 'node:fs';
@@ -162,7 +173,9 @@ function gate(label, ...argv) {
 // pnpm and a direct node invocation.
 function node(script, ...scriptArgs) {
   const target = path.join(SCRIPTS, script);
-  if (!fs.existsSync(target)) throw new Error(`Gate script not found: ${script}`);
+  if (!fs.existsSync(target)) {
+    throw new Error(`Gate script not found: ${script}`);
+  }
   return gate(`node ${path.relative(ROOT, target)} ${scriptArgs.join(' ')}`.trim(), process.execPath, [target, ...scriptArgs]);
 }
 
@@ -171,7 +184,9 @@ function node(script, ...scriptArgs) {
 // identical: a spawn error or a signal is a failure, never a pass.
 function nodeCaptured(label, script) {
   const target = path.join(SCRIPTS, script);
-  if (!fs.existsSync(target)) throw new Error(`Gate script not found: ${script}`);
+  if (!fs.existsSync(target)) {
+    throw new Error(`Gate script not found: ${script}`);
+  }
   log(`  ${label}`);
   const result = spawnSync(process.execPath, [target], {
     cwd: ROOT,
@@ -206,23 +221,29 @@ function resolveEsbuild() {
     path.join(ROOT, 'node_modules/.bin/esbuild')
   ];
   for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
   }
   // pnpm strict layout: the real binary only lives under .pnpm.
   const pnpmDir = path.join(ROOT, 'node_modules/.pnpm');
   if (fs.existsSync(pnpmDir)) {
     for (const entry of fs.readdirSync(pnpmDir)) {
-      if (!/^@esbuild\+(win32|windows)-/.test(entry)) continue;
+      if (!/^@esbuild\+(win32|windows)-/.test(entry)) {
+        continue;
+      }
       const arch = process.arch === 'arm64' ? 'win32-arm64' : 'win32-x64';
       const found = path.join(pnpmDir, entry, 'node_modules/@esbuild', arch, 'esbuild.exe');
-      if (fs.existsSync(found)) return found;
+      if (fs.existsSync(found)) {
+        return found;
+      }
     }
   }
   log(c.red('FAIL: esbuild CLI not found. Run "pnpm install" first - esbuild is a devDependency.'));
   process.exit(1);
 }
 
-  const esbuild = resolveEsbuild();
+const esbuild = resolveEsbuild();
 const isWindows = process.platform === 'win32';
 
 // One esbuild invocation. The exit code alone decides, so an esbuild warning
@@ -242,7 +263,9 @@ function getStagingDir(clientName) {
   const script = path.join(SCRIPTS, 'prepare-build.mjs');
   const out = execFileSync(process.execPath, [script, '--platform', clientName], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const hit = out.split(/\r?\n/).filter((line) => /-> .+$/.test(line)).pop();
-  if (!hit) throw new Error(`prepare-build.mjs printed no staging path for ${clientName}`);
+  if (!hit) {
+    throw new Error(`prepare-build.mjs printed no staging path for ${clientName}`);
+  }
   return hit.replace(/^.*?-> /, '').trim();
 }
 
@@ -282,7 +305,9 @@ function testBuildOutput({ target, distName, pageBundle }) {
     .filter((file) => fs.readFileSync(file, 'utf8').includes('#core/'));
   if (leftover.length > 0) {
     log(c.red(`  FAIL: unresolved #core/ alias in dist/${distName}`));
-    for (const file of leftover) log(`    ${file}`);
+    for (const file of leftover) {
+      log(`    ${file}`);
+    }
     ok = false;
   }
 
@@ -316,8 +341,11 @@ function walk(dir) {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(full));
-    else out.push(full);
+    if (entry.isDirectory()) {
+      out.push(...walk(full));
+    } else {
+      out.push(full);
+    }
   }
   return out;
 }
@@ -484,7 +512,9 @@ for (const platform of PLATFORMS) {
     node('verify-web-root-load.mjs', target);
   }
 
-  if (allOk) log(c.green(`Build complete: dist/${distName}/`));
+  if (allOk) {
+    log(c.green(`Build complete: dist/${distName}/`));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -507,7 +537,9 @@ if (process.env.SKIP_SECURITY_GATE === '1') {
   for (const gateScript of ['verify-security-hardening.mjs', 'mutation-check-sanitizers.mjs']) {
     const r = nodeCaptured(`node scripts/${gateScript}`, gateScript);
     results.push({ script: gateScript, code: r.code, text: r.text, stdout: r.stdout });
-    if (r.code !== 0) gateOk = false;
+    if (r.code !== 0) {
+      gateOk = false;
+    }
   }
   // The log is the evidence a reviewer reads after a red build, so it carries
   // both scripts' complete output rather than only their exit codes: "exit=1"
@@ -544,7 +576,9 @@ if (args.has('--skip-alias-gate')) {
 } else {
   log(c.cyan('Checking #core/ alias rewrite safety ...'));
   const code = run('node scripts/verify-alias-rewrite.mjs', process.execPath, [path.join(SCRIPTS, 'verify-alias-rewrite.mjs'), DIST_ROOT]);
-  if (code !== 0) allOk = false;
+  if (code !== 0) {
+    allOk = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -578,7 +612,9 @@ if (fs.existsSync(bomReport)) {
   const code = run('powershell bom-report.ps1', isWindows ? 'powershell' : 'pwsh', [
     '-ExecutionPolicy', 'Bypass', '-File', bomReport
   ]);
-  if (code !== 0) allOk = false;
+  if (code !== 0) {
+    allOk = false;
+  }
 } else {
   log(c.red('  FAIL: scripts/bom-report.ps1 missing - the BOM invariant is now unchecked.'));
   allOk = false;
@@ -604,6 +640,22 @@ node('verify-doc-refs.mjs');
 // ---------------------------------------------------------------------------
 log(c.cyan('Checking export resolution restoration ...'));
 node('verify-export-resolution.mjs');
+
+// ---------------------------------------------------------------------------
+// Gate 12 - user agreement confirmation. Two backends, one built-in asset and
+// a local cache: the asset must stay in lockstep with USER_AGREEMENT.md (a
+// stale asset ships stale text and guarantees a 409 on submit), the gate's
+// decision table keeps "cache only as a degradation basis" true, both upload
+// contracts keep their shape (and 409 must surface instead of being retried
+// blind), and offline failures must queue for compensation rather than
+// deadlocking local editing. The mutation self-check re-runs the suite in a
+// child process because ESM caches modules - a fresh process reloads the
+// mutated file.
+// ---------------------------------------------------------------------------
+log(c.cyan('Checking agreement asset freshness ...'));
+node('generate-agreement-asset.mjs', '--check');
+log(c.cyan('Checking agreement gate ...'));
+node('verify-agreement-gate.mjs');
 
 if (!allOk) {
   log(c.red('Build failed!'));
