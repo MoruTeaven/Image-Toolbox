@@ -1,8 +1,10 @@
+# 构建产物（pnpm build 可重新生成，绝不入仓）
 /dist/
 /dist-proto/
 /.npm-cache/
 /node_modules/
 core/node_modules/
+# 打包发布暂存目录（构建脚本生成，非源码）
 /release/
 /package-lock.json
 /.pnpm-store/
