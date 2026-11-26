@@ -27,6 +27,7 @@ class BrushModule extends BaseModule {
 
     this._cursorEl = null;
     this._lastClientPoint = null;
+    this._panMode = false;
     this._eventBusUnsubscribers = null;
     this._savedBeforeStroke = false;
     this._boundMouseDown = this._onMouseDown.bind(this);
@@ -54,8 +55,19 @@ class BrushModule extends BaseModule {
     this._unbindEvents();
     this._bindEvents(canvas);
     // 缩放时只需同步光圈直径；位置由 clientX/clientY 决定，缩放不动鼠标=不漂。
+    // 工具可能是在空格平移中被切换激活的，此时不会收到 keyup，显式复位避免光标一直隐藏
+    this._panMode = false;
+    // 空格平移期间隐藏光圈，避免它停在旧位置误导用户；松开空格再由 mousemove 恢复。
     this._eventBusUnsubscribers = [
       eventBus.on('canvas:zoomChanged', this._boundZoomChanged),
+      eventBus.on('canvas:panModeChanged', (active) => {
+        this._panMode = active;
+        if (active) {
+          this._hideCursorPreview();
+        } else if (this._lastClientPoint) {
+          this._showCursorAtClient(this._lastClientPoint.clientX, this._lastClientPoint.clientY);
+        }
+      }),
     ];
     // DOM 覆盖层光标：画布重建、缩放都不影响它；切回工具时按最后位置恢复。
     this._ensureCursorEl();
@@ -235,6 +247,7 @@ class BrushModule extends BaseModule {
   }
 
   _onMouseMove(e) {
+    if (this._panMode) return;
     const nativeEvent = e?.e || e;
     if (!nativeEvent) return;
     if (typeof nativeEvent.clientX !== 'number' || typeof nativeEvent.clientY !== 'number') return;

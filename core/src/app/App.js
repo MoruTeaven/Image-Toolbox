@@ -76,6 +76,11 @@ class App {
     this._saveTimer = null;
     this._historyFlushTimer = null;
     this._historyFlushLabel = null;
+    // 空格平移状态：按住空格期间接管画布区鼠标拖动
+    this._spaceDown = false;
+    this._panning = false;
+    this._lastPanPoint = null;
+    this._savedCursors = null;
     this._onPluginEnterCallback = null;
 
     this._init();
@@ -211,7 +216,12 @@ class App {
         this._updateZoomLabel();
       },
 
-      onKeyDown: (e) => this._handleKeyDown(e)
+      onKeyDown: (e) => this._handleKeyDown(e),
+      onKeyUp: (e) => this._handleKeyUp(e),
+      onWindowBlur: () => this._resetPanState(),
+      onCanvasMouseDown: (e) => this._handleCanvasMouseDown(e),
+      onCanvasMouseMove: (e) => this._handleCanvasMouseMove(e),
+      onCanvasMouseUp: (e) => this._handleCanvasMouseUp(e)
     });
 
     // ═══ EventBus 订阅 ═══
@@ -443,6 +453,21 @@ class App {
    * @param {KeyboardEvent} e
    */
   _handleKeyDown(e) {
+    // Ctrl+B（mac: Cmd+B）打开/收起侧栏。与「返回上一步」等键一样，
+    // 在文本编辑态下必须放行给输入框，否则打字时会误触侧栏。
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'b' || e.key === 'B')) {
+      if (this.shell.isTextInputFocused()) {
+        return;
+      }
+      const active = this.canvasManager?.getActiveObject();
+      if (active?.isEditing) {
+        return;
+      }
+      e.preventDefault();
+      eventBus.emit('toolbar:toggleRequested');
+      return;
+    }
+
     // Ctrl+Z 撤销
     if (e.ctrlKey && !e.shiftKey && e.key === 'z') {
       e.preventDefault();
@@ -511,6 +536,14 @@ class App {
         return;
       }
 
+      // 按住空格进入平移模式：不切换工具，仅记录状态并给画布换抓手光标。
+      // preventDefault 同时阻止按钮被空格误激活（回到画布时仍能正常平移）。
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        this._setSpaceDown(true);
+        return;
+      }
+
       const key = e.key.toUpperCase();
       const tools = this.toolManager?.getTools() || [];
       const tool = tools.find(t => t.shortcut === key);
@@ -521,11 +554,137 @@ class App {
     }
   }
 
+  /**
+   * 松开空格键（或窗口失焦）时退出平移模式。
+   * @param {KeyboardEvent} [e]
+   */
+  _handleKeyUp(e) {
+    if (e && (e.code === 'Space' || e.key === ' ')) {
+      this._setSpaceDown(false);
+    }
+  }
+
+  /**
+   * 进入/退出空格平移模式，切换画布光标。
+   * 光标改动先于绘制工具的 focus 处理，退出时恢复工具自身的光标，
+   * 避免画笔工具下按空格后光标永久停留在 grab。
+   * @param {boolean} active
+   */
+  _setSpaceDown(active) {
+    if (this._spaceDown === active) {
+      return;
+    }
+    this._spaceDown = active;
+    if (!active) {
+      this._panning = false;
+      this._lastPanPoint = null;
+    }
+    // 通知画笔等工具：平移期间隐藏自定义光标覆盖层，避免停在旧位置
+    eventBus.emit('canvas:panModeChanged', active);
+
+    const canvas = this.canvasManager?.canvas;
+    if (!canvas) {
+      return;
+    }
+    if (active) {
+      this._savedCursors = {
+        default: canvas.defaultCursor,
+        hover: canvas.hoverCursor,
+        // 画笔绘制模式下，freeDrawingCursor 优先级最高，必须一并覆盖
+        freeDrawing: canvas.freeDrawingCursor
+      };
+      canvas.defaultCursor = 'grab';
+      canvas.hoverCursor = 'grab';
+      canvas.freeDrawingCursor = 'grab';
+    } else if (this._savedCursors) {
+      canvas.defaultCursor = this._savedCursors.default;
+      canvas.hoverCursor = this._savedCursors.hover;
+      canvas.freeDrawingCursor = this._savedCursors.freeDrawing;
+      this._savedCursors = null;
+    }
+    canvas.requestRenderAll?.();
+  }
+
+  /**
+   * 画布区 mousedown（捕获阶段）。仅空格按下时拦截，阻止工具误响应。
+   * @param {MouseEvent} e
+   */
+  _handleCanvasMouseDown(e) {
+    if (!this._spaceDown || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    this._panning = true;
+    this._lastPanPoint = { x: e.clientX, y: e.clientY };
+
+    const canvas = this.canvasManager?.canvas;
+    if (canvas) {
+      canvas.defaultCursor = 'grabbing';
+      canvas.hoverCursor = 'grabbing';
+      canvas.freeDrawingCursor = 'grabbing';
+      canvas.requestRenderAll?.();
+    }
+  }
+
+  /**
+   * 文档级 mousemove（捕获阶段）。平移期间按屏幕像素增量移动视口。
+   * @param {MouseEvent} e
+   */
+  _handleCanvasMouseMove(e) {
+    if (!this._panning || !this._lastPanPoint) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+
+    const dx = e.clientX - this._lastPanPoint.x;
+    const dy = e.clientY - this._lastPanPoint.y;
+    this._lastPanPoint = { x: e.clientX, y: e.clientY };
+    this.canvasManager?.panByScreenDelta(dx, dy);
+  }
+
+  /**
+   * 文档级 mouseup（捕获阶段），结束平移。
+   * @param {MouseEvent} e
+   */
+  _handleCanvasMouseUp(e) {
+    if (!this._panning) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    this._panning = false;
+    this._lastPanPoint = null;
+
+    // 空格仍按住 → 回到 grab；已松开 → 交给 _setSpaceDown(false) 恢复
+    if (this._spaceDown) {
+      const canvas = this.canvasManager?.canvas;
+      if (canvas) {
+        canvas.defaultCursor = 'grab';
+        canvas.hoverCursor = 'grab';
+        canvas.freeDrawingCursor = 'grab';
+        canvas.requestRenderAll?.();
+      }
+    }
+  }
+
+  /** 统一重置平移状态（窗口失焦等） */
+  _resetPanState() {
+    this._panning = false;
+    this._lastPanPoint = null;
+    if (this._spaceDown) {
+      this._setSpaceDown(false);
+    }
+  }
+
   destroy() {
     if (this._destroyed) {
       return;
     }
     this._destroyed = true;
+
+    this._resetPanState();
 
     if (this._saveTimer) {
       clearTimeout(this._saveTimer);
