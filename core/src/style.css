@@ -796,7 +796,7 @@ html, body {
 .account-card--ai-status {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .account-card--ai-ready {
   border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
@@ -840,8 +840,10 @@ html, body {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 10px;
   border-top: 1px solid var(--color-border);
+  padding-top: 12px;
+  /* 抵消父卡片的 12px gap：按钮区上方只留 padding-top 的 12px */
+  margin-top: -12px;
 }
 
 /* ── 设置页 AI 配置状态徽标 ── */
@@ -868,9 +870,9 @@ html, body {
   color: var(--color-danger);
 }
 
-/* 「未配置」的具体原因：徽标只说结论，这一行说还差什么 */
+/* 「未配置」的具体原因：徽标只说结论，这一行说还差什么。
+   间距由所在容器的 gap 控制，这里不另设 margin。 */
 .ai-config-status-reason {
-  margin: 8px 0 0;
   color: var(--color-warning);
   font-size: 12px;
   line-height: 1.5;
@@ -954,12 +956,18 @@ html, body {
   height: 17px;
 }
 
-/* ── AI 配置页：提供商主从布局 ── */
+/* ── AI 配置页：提供商主从布局 ──
+   本区块不是 .account-card，会打破「相邻卡片 +14px」的规则，
+   故显式补上与上下区块一致的 14px 间距。 */
 .ai-config-split {
   display: grid;
   grid-template-columns: minmax(177px, 220px) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
+  margin-top: 14px;
+}
+.ai-config-split + .account-card {
+  margin-top: 14px;
 }
 
 .ai-config-side {
@@ -4471,15 +4479,15 @@ html, body {
   color: var(--color-text-secondary);
   font-size: 12px;
 }
+/* 子元素间距统一由父卡片 gap 控制，避免 margin 与 gap 叠加导致忽大忽小；
+   按钮区自身的 -12px margin 用于抵消 gap，故排除 */
+.account-card--ai-status > :not(.ai-status-actions) {
+  margin-top: 0;
+}
 .status-card__desc {
-  margin: 10px 0 0;
   color: var(--color-text-secondary);
   font-size: 12px;
   line-height: 1.6;
-}
-.status-card__head + .status-card__desc,
-.status-card__desc + .ai-config-status-reason {
-  margin-top: 10px;
 }
 .ai-status-actions button {
   display: inline-flex;
