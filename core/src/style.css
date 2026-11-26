@@ -792,6 +792,58 @@ html, body {
   color: #ffffff;
 }
 
+/* ── AI 配置页：状态头图 ── */
+.account-card--ai-status {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.account-card--ai-ready {
+  border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
+}
+.ai-status-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ai-status-hero__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-accent) 13%, transparent);
+  color: var(--color-accent);
+}
+.ai-status-hero__icon svg {
+  width: 21px;
+  height: 21px;
+}
+.ai-status-hero__title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+.ai-status-hero__body .account-page__theme-row {
+  margin-top: 6px;
+}
+.ai-status-hero__desc {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ai-status-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
 /* ── 设置页 AI 配置状态徽标 ── */
 .account-page__ai-status {
   display: inline-flex;
@@ -881,6 +933,26 @@ html, body {
 .account-card--ai-note p {
   line-height: 1.7;
 }
+.ai-note-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ai-note-head__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 9px;
+  background: var(--bg-hover);
+  color: var(--color-text-secondary);
+}
+.ai-note-head__icon svg {
+  width: 17px;
+  height: 17px;
+}
 
 /* ── AI 配置页：提供商主从布局 ── */
 .ai-config-split {
@@ -944,11 +1016,22 @@ html, body {
   font-size: 11px;
 }
 
-.ai-provider-item--in-use .ai-provider-item__name::after {
-  content: " ●";
-  color: var(--bg-active);
-  font-size: 9px;
+.ai-provider-item__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-accent);
+  font-size: 10px;
+  font-weight: 600;
   vertical-align: middle;
+}
+.ai-provider-item__badge svg {
+  width: 10px;
+  height: 10px;
 }
 
 /* 缺服务地址的提供商：光看「N 个模型」看不出它其实用不了 */
@@ -4070,30 +4153,155 @@ html, body {
 
 
 /* ========== 账户中心 · 积分 ========== */
-.account-credits__balance {
-  margin-top: 8px;
-  font-size: 44px;
-  font-weight: 800;
-  letter-spacing: -0.5px;
+/* 统一用 gap 管卡片间距，新增/隐藏卡片都不会出现间距错乱（骨架屏共用） */
+.account-credits {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+/* 两个积分池并列：每日额度池（当日有效）+ 加量包池（永久有效） */
+.account-pools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.account-pool {
+  min-width: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: 0 8px 24px rgba(25, 42, 46, 0.06);
+  display: flex;
+  flex-direction: column;
+}
+.account-pool--daily {
+  border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--color-accent) 10%, var(--bg-card)) 0%,
+    var(--bg-card) 62%);
+}
+.account-pool__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.account-pool__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
   color: var(--color-accent);
-  line-height: 1.1;
 }
-.account-credits__balance-unit {
-  font-size: 13px;
+.account-pool__icon svg {
+  width: 15px;
+  height: 15px;
+}
+.account-pool--balance .account-pool__icon {
+  background: var(--bg-hover);
   color: var(--color-text-secondary);
-  margin-top: 2px;
 }
-.account-credits__daily {
-  margin-top: 10px;
+.account-pool__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.account-pool__value {
+  margin-top: 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.account-pool__value strong {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.05;
+  color: var(--color-accent);
+}
+.account-pool--balance .account-pool__value strong {
+  color: var(--color-text);
+}
+.account-pool__of {
   font-size: 12px;
   color: var(--color-text-secondary);
-  line-height: 1.6;
+}
+.account-daily__dots {
+  display: flex;
+  gap: 5px;
+  margin-top: 12px;
+}
+.account-daily__dot {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-text) 14%, transparent);
+}
+.account-daily__dot--on {
+  background: var(--color-accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-accent) 50%, transparent);
+}
+.account-pack-list {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 108px;
+  overflow-y: auto;
+}
+.account-pack-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--bg-hover);
+  font-size: 11px;
+}
+.account-pack-row__amount {
+  font-weight: 700;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+.account-pack-row__expiry {
+  color: var(--color-text-secondary);
+}
+.account-pack-row__expiry--soon {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+.account-pool__foot {
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+.account-pool__hint-icon {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 2px;
+  opacity: 0.75;
+}
+.account-pool__hint-icon svg {
+  width: 12px;
+  height: 12px;
+}
+.account-pool--exhausted .account-pool__value strong {
+  color: var(--color-warning);
+}
+.account-pool--exhausted .account-pool__foot {
+  color: var(--color-warning);
 }
 .account-credits__stats {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
-  margin-top: 14px;
 }
 .account-credits__stat {
   background: var(--bg-card);
@@ -4165,4 +4373,435 @@ html, body {
   margin-top: 12px;
   display: flex;
   justify-content: center;
+}
+
+/* 积分加载骨架屏 */
+.account-skeleton__bar,
+.account-skeleton__dots i {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--color-text) 8%, transparent) 25%,
+    color-mix(in srgb, var(--color-text) 16%, transparent) 50%,
+    color-mix(in srgb, var(--color-text) 8%, transparent) 75%);
+  background-size: 200% 100%;
+  animation: account-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.account-skeleton__bar {
+  height: 12px;
+  margin-top: 10px;
+}
+.account-pool .account-skeleton__bar:nth-child(2) {
+  height: 30px;
+  width: 55% !important;
+}
+.account-skeleton__dots {
+  display: flex;
+  gap: 7px;
+  margin-top: 12px;
+}
+.account-skeleton__dots i {
+  flex: 1;
+  height: 7px;
+  border-radius: 4px;
+}
+.account-skeleton__rows {
+  margin-top: 12px;
+}
+.account-skeleton__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.account-skeleton__row:last-child {
+  border-bottom: none;
+}
+.account-skeleton__row .account-skeleton__bar {
+  margin-top: 0;
+}
+@keyframes account-skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   AI 配置页 · 控制台视觉
+   设计方向：精炼的工业控制台，青绿主题色贯穿，网格 + 辉光 +
+   等宽数字指标 + 数据流示意。所有颜色走 CSS 变量，深浅主题自适应。
+   ═══════════════════════════════════════════════════════════ */
+
+.ai-console {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 14px;
+  padding: 22px 22px 18px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 24%, var(--color-border));
+  border-radius: 16px;
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--color-accent) 8%, var(--bg-card)) 0%,
+    var(--bg-card) 48%,
+    color-mix(in srgb, var(--color-accent) 4%, var(--bg-card)) 100%);
+  box-shadow: 0 12px 32px rgba(25, 42, 46, 0.09);
+}
+.ai-console--ready {
+  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--color-border));
+}
+.ai-console__glow {
+  position: absolute;
+  top: -90px;
+  right: -70px;
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  background: radial-gradient(circle,
+    color-mix(in srgb, var(--color-accent) 24%, transparent) 0%,
+    transparent 70%);
+  filter: blur(6px);
+  pointer-events: none;
+}
+.ai-console__grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--color-accent) 12%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-accent) 12%, transparent) 1px, transparent 1px);
+  background-size: 26px 26px;
+  -webkit-mask-image: linear-gradient(135deg, #000 0%, transparent 62%);
+  mask-image: linear-gradient(135deg, #000 0%, transparent 62%);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.ai-console__head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 18px 22px;
+}
+.ai-console__brand {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  min-width: 0;
+}
+.ai-console__orb {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+  background: radial-gradient(circle at 50% 35%,
+    color-mix(in srgb, var(--color-accent) 30%, transparent),
+    transparent 72%);
+}
+.ai-console__orb::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border: 1px dashed color-mix(in srgb, var(--color-accent) 42%, transparent);
+  border-radius: 50%;
+}
+.ai-console__orb--live {
+  animation: ai-orb-pulse 2.8s ease-in-out infinite;
+}
+.ai-console__orb-core {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  color: var(--color-accent);
+}
+.ai-console__orb-core svg {
+  width: 24px;
+  height: 24px;
+}
+.ai-console__titles {
+  min-width: 0;
+}
+.ai-console__kicker {
+  color: var(--color-accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  opacity: 0.85;
+}
+.ai-console__title {
+  margin: 3px 0 8px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--color-text);
+}
+
+.ai-console__metrics {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-metric {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 9px;
+  min-width: 84px;
+  padding: 9px 13px;
+  border: 1px solid var(--color-border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--bg-window) 55%, var(--bg-card));
+}
+.ai-metric--wide {
+  grid-column: span 1;
+}
+.ai-metric__icon {
+  grid-row: 1 / 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-accent) 13%, transparent);
+  color: var(--color-accent);
+}
+.ai-metric__icon svg {
+  width: 15px;
+  height: 15px;
+}
+.ai-metric__value {
+  align-self: end;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, monospace;
+}
+.ai-metric__value--text {
+  font-size: 13px;
+  font-family: inherit;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-metric__label {
+  align-self: start;
+  margin-top: 2px;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.ai-pipeline {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 18px 0 4px;
+  padding: 12px 16px;
+  border: 1px dashed color-mix(in srgb, var(--color-accent) 28%, var(--color-border));
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--color-accent) 5%, transparent);
+}
+.ai-pipeline__node {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+}
+.ai-pipeline__node svg {
+  width: 17px;
+  height: 17px;
+}
+.ai-pipeline__node em {
+  font-size: 10px;
+  font-style: normal;
+  white-space: nowrap;
+}
+.ai-pipeline__node--accent {
+  color: var(--color-accent);
+}
+.ai-pipeline__line {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 20px;
+  height: 1px;
+  background: color-mix(in srgb, var(--color-accent) 34%, transparent);
+}
+.ai-pipeline__line i {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 6px var(--color-accent);
+  animation: ai-flow 2.4s linear infinite;
+}
+
+.ai-console__desc {
+  position: relative;
+  margin: 10px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ai-console .ai-config-status-reason {
+  position: relative;
+}
+.ai-console .ai-status-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-console .ai-status-actions button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 状态徽标：加一颗状态点，不依赖文本节点（_refreshAiConfigHints 只改 class/text） */
+.ai-console .account-page__ai-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+}
+.ai-console .account-page__ai-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* 服务商侧栏：标题 / 快捷按钮里的图标 */
+.ai-config-side__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-config-side__head svg {
+  width: 13px;
+  height: 13px;
+  color: var(--color-accent);
+}
+.ai-config-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ai-config-preset svg {
+  width: 11px;
+  height: 11px;
+}
+.ai-config-side__add > .account-page__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.ai-config-side__add > .account-page__btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 服务商列表项：状态点 + 顶行 */
+.ai-provider-item__top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ai-provider-item__dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: var(--color-text-secondary);
+  opacity: 0.5;
+}
+.ai-provider-item__dot--live {
+  background: var(--color-accent);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+.ai-provider-item__dot--warn {
+  background: var(--color-warning);
+  opacity: 1;
+}
+.ai-provider-item__name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-provider-item__badge {
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+/* 系统提示词卡：计数 */
+.ai-prompt__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ai-prompt__counter {
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: nowrap;
+}
+
+@keyframes ai-orb-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 42%, transparent); }
+  50% { box-shadow: 0 0 0 9px transparent; }
+}
+@keyframes ai-flow {
+  0% { left: 0; opacity: 0; }
+  18% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { left: 100%; opacity: 0; }
+}
+
+@media (max-width: 777px) {
+  .ai-console__head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ai-console__metrics {
+    width: 100%;
+  }
+  .ai-metric {
+    flex: 1 1 auto;
+  }
+  .ai-pipeline__node em {
+    font-size: 9px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-console__orb--live,
+  .ai-pipeline__line i {
+    animation: none;
+  }
 }

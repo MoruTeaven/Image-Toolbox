@@ -1,10 +1,21 @@
 import BaseModule from './BaseModule.js';
 import eventBus from '../EventBus.js';
-import { clamp, escapeAttr, normalizeColor, requestRender as _requestRender } from '../utils/helpers.js';
+import { clamp, escapeAttr, normalizeColor } from '../utils/helpers.js';
 import { pickColorFromScreen } from '../utils/colorPicker.js';
+import { getDomPort } from '../ports/DomPort.js';
 
 /**
  * 画笔模块 - 使用 Fabric 自由绘制生成可编辑的 path 图层。
+ *
+ * 光标指示的实现说明（重要）：
+ * 早期版本把光标做成 Fabric 画布对象（Group + 三个 Circle），结果反复出问题：
+ *   - 缩放后光标对象坐标正确、visible=true，但 Fabric 在 isDrawingMode 下
+ *     不再把它画出来（真机逐像素扫描：缩放后整张画布 0 个红色像素）；
+ *   - 撤销/重做、换图重建对象后引用失效；
+ *   - 外圈 + 主圈 + 中心点看起来是「两个圈」。
+ * 现在改为独立的 DOM 覆盖层：用原生 mousemove 的 clientX/clientY 直接定位
+ * （position:fixed），与画布缩放变换、对象缓存、历史序列化彻底解耦，且只有
+ * 一个圈。缩放不会移动鼠标，所以光标天然保持在鼠标正下方。
  */
 class BrushModule extends BaseModule {
   constructor(canvasManager, historyManager, defaultOptions = {}) {
@@ -14,15 +25,17 @@ class BrushModule extends BaseModule {
       ...defaultOptions,
     });
 
-    this._cursorPreview = null;
-    this._savedBeforeStroke = false;
+    this._cursorEl = null;
+    this._lastClientPoint = null;
+    this._panMode = false;
     this._eventBusUnsubscribers = null;
+    this._savedBeforeStroke = false;
     this._boundMouseDown = this._onMouseDown.bind(this);
     this._boundMouseMove = this._onMouseMove.bind(this);
-    this._boundMouseOver = this._onMouseOver.bind(this);
-    this._boundMouseOut = this._hideCursorPreview.bind(this);
+    this._boundMouseEnter = this._onMouseEnter.bind(this);
+    this._boundMouseLeave = this._hideCursorPreview.bind(this);
     this._boundPathCreated = this._onPathCreated.bind(this);
-    this._boundInvalidateCursorPreview = this._invalidateCursorPreview.bind(this);
+    this._boundZoomChanged = this._onZoomChanged.bind(this);
   }
 
   activate(options = {}) {
@@ -38,58 +51,101 @@ class BrushModule extends BaseModule {
     canvas.freeDrawingCursor = 'none';
     this._ensureBrush();
     this._applyBrushOptions();
-    canvas.on('mouse:down', this._boundMouseDown);
-    canvas.on('mouse:over', this._boundMouseOver);
-    canvas.on('mouse:out', this._boundMouseOut);
-    canvas.on('path:created', this._boundPathCreated);
-    canvas.upperCanvasEl?.addEventListener('mousemove', this._boundMouseMove);
-    canvas.upperCanvasEl?.addEventListener('mouseleave', this._boundMouseOut);
-
-    // 画布被重置（撤销/重做、打开新图、导入 ORA）后，旧的光标预览对象
-    // 已被清出画布，需要失效引用以便下次鼠标移动时重建。
+    // 重复 activate 时先清理旧监听，避免同一回调绑定多次。
+    this._unbindEvents();
+    this._bindEvents(canvas);
+    // 缩放时只需同步光圈直径；位置由 clientX/clientY 决定，缩放不动鼠标=不漂。
+    // 工具可能是在空格平移中被切换激活的，此时不会收到 keyup，显式复位避免光标一直隐藏
+    this._panMode = false;
+    // 空格平移期间隐藏光圈，避免它停在旧位置误导用户；松开空格再由 mousemove 恢复。
     this._eventBusUnsubscribers = [
-      eventBus.on('canvas:restored', this._boundInvalidateCursorPreview),
-      eventBus.on('image:loaded', this._boundInvalidateCursorPreview),
+      eventBus.on('canvas:zoomChanged', this._boundZoomChanged),
+      eventBus.on('canvas:panModeChanged', (active) => {
+        this._panMode = active;
+        if (active) {
+          this._hideCursorPreview();
+        } else if (this._lastClientPoint) {
+          this._showCursorAtClient(this._lastClientPoint.clientX, this._lastClientPoint.clientY);
+        }
+      }),
     ];
+    // DOM 覆盖层光标：画布重建、缩放都不影响它；切回工具时按最后位置恢复。
+    this._ensureCursorEl();
+    if (this._lastClientPoint) {
+      this._showCursorAtClient(this._lastClientPoint.clientX, this._lastClientPoint.clientY);
+    }
 
     eventBus.emit('module:activated', 'brush');
   }
 
-  deactivate() {
+  /**
+   * 绑定光标跟随所需的画布事件与原生 DOM 事件。
+   * 光标位置直接取原生事件的 clientX/clientY，不经过 Fabric 的 getPointer。
+   * @param {fabric.Canvas} canvas
+   */
+  _bindEvents(canvas) {
+    canvas.on('mouse:down', this._boundMouseDown);
+    canvas.on('path:created', this._boundPathCreated);
+    const el = canvas.upperCanvasEl;
+    if (el) {
+      el.addEventListener('mousemove', this._boundMouseMove);
+      el.addEventListener('mouseenter', this._boundMouseEnter);
+      el.addEventListener('mouseleave', this._boundMouseLeave);
+      this._boundUpperCanvasEl = el;
+    }
+  }
+
+  /**
+   * 解绑事件。用记录的元素引用，画布重建后也能从旧元素精确解绑。
+   */
+  _unbindEvents() {
     const canvas = this.canvasManager.canvas;
     if (canvas) {
       canvas.off('mouse:down', this._boundMouseDown);
-      canvas.off('mouse:over', this._boundMouseOver);
-      canvas.off('mouse:out', this._boundMouseOut);
       canvas.off('path:created', this._boundPathCreated);
-      canvas.upperCanvasEl?.removeEventListener('mousemove', this._boundMouseMove);
-      canvas.upperCanvasEl?.removeEventListener('mouseleave', this._boundMouseOut);
-      this._removeCursorPreview();
+    }
+    const el = this._boundUpperCanvasEl || canvas?.upperCanvasEl;
+    if (el) {
+      el.removeEventListener('mousemove', this._boundMouseMove);
+      el.removeEventListener('mouseenter', this._boundMouseEnter);
+      el.removeEventListener('mouseleave', this._boundMouseLeave);
+    }
+    this._boundUpperCanvasEl = null;
+  }
+
+  deactivate() {
+    const canvas = this.canvasManager.canvas;
+    this._unbindEvents();
+    this._removeCursorEl();
+    if (this._eventBusUnsubscribers) {
+      this._eventBusUnsubscribers.forEach((unsub) => unsub && unsub());
+      this._eventBusUnsubscribers = null;
+    }
+    if (canvas) {
       canvas.isDrawingMode = false;
       canvas.freeDrawingCursor = 'crosshair';
       canvas.hoverCursor = 'move';
       this._savedBeforeStroke = false;
     }
-
-    if (this._eventBusUnsubscribers) {
-      this._eventBusUnsubscribers.forEach((unsub) => unsub && unsub());
-      this._eventBusUnsubscribers = null;
-    }
-
     super.deactivate();
+  }
+
+  _onZoomChanged() {
+    // 缩放只改变笔迹的屏幕视觉宽度，光圈直径随之同步；位置不动。
+    this._applyCursorStyle();
   }
 
   setColor(color) {
     this.options.color = normalizeColor(color, this.options.color);
     this._applyBrushOptions();
-    this._updateCursorPreviewStyle();
+    this._applyCursorStyle();
   }
 
   setWidth(width) {
     const parsed = parseInt(width, 10);
     this.options.width = this._clamp(Number.isFinite(parsed) ? parsed : this.options.width, 1, 80);
     this._applyBrushOptions();
-    this._updateCursorPreviewStyle();
+    this._applyCursorStyle();
   }
 
   applyPreset(presetName) {
@@ -191,29 +247,16 @@ class BrushModule extends BaseModule {
   }
 
   _onMouseMove(e) {
-    const canvas = this.canvasManager.canvas;
-    if (!canvas) return;
-
+    if (this._panMode) return;
     const nativeEvent = e?.e || e;
     if (!nativeEvent) return;
-
-    const pointer = canvas.getPointer(nativeEvent);
-    const preview = this._ensureCursorPreview();
-    if (!preview) return;
-    preview.set({
-      left: pointer.x,
-      top: pointer.y,
-      visible: true,
-    });
-    canvas.bringToFront(preview);
-    this._requestRender();
+    if (typeof nativeEvent.clientX !== 'number' || typeof nativeEvent.clientY !== 'number') return;
+    this._showCursorAtClient(nativeEvent.clientX, nativeEvent.clientY);
   }
 
-  _onMouseOver(e) {
-    // 鼠标进入画布时立即显示光标预览，无需等待 mousemove
-    const nativeEvent = e?.e;
-    if (!nativeEvent) return;
-    this._onMouseMove({ e: nativeEvent });
+  _onMouseEnter(e) {
+    // 鼠标进入画布时立即显示，无需等待移动。
+    this._onMouseMove(e);
   }
 
   _onPathCreated(e) {
@@ -235,114 +278,101 @@ class BrushModule extends BaseModule {
     });
     path.setCoords();
     this.canvasManager.canvas.discardActiveObject();
-    const preview = this._cursorPreview;
-    const canvas = this.canvasManager.canvas;
-    if (preview && canvas.getObjects().includes(preview)) {
-      canvas.bringToFront(preview);
-    }
-    canvas.renderAll();
+    this.canvasManager.canvas.renderAll();
     eventBus.emit('canvas:objectMetadataChanged', path);
     this._savedBeforeStroke = false;
   }
 
-  _ensureCursorPreview() {
-    const canvas = this.canvasManager.canvas;
-    if (!canvas) return null;
+  // ── DOM 覆盖层光标 ────────────────────────────────────────────
 
-    // 历史恢复/换图等操作会清空并重建画布对象，旧引用可能已不在画布上，
-    // 此时需移除失效引用并重新创建，否则画笔位置圆点不会显示。
-    if (this._cursorPreview && canvas.getObjects().includes(this._cursorPreview)) {
-      return this._cursorPreview;
-    }
-    if (this._cursorPreview) {
-      canvas.remove(this._cursorPreview);
-      this._cursorPreview = null;
-    }
+  /**
+   * 创建光标 DOM 元素（单个圆圈）。经 DomPort 访问 DOM，符合 core 非 UI 层边界。
+   * 用 position:fixed + clientX/clientY 定位：不受画布缩放/平移/对象重建影响。
+   */
+  _ensureCursorEl() {
+    if (this._cursorEl) return this._cursorEl;
+    const dom = getDomPort();
+    const el = dom?.createElement?.('div');
+    if (!el) return null;
 
-    const preview = this._createCursorPreviewObject();
-    this._cursorPreview = preview;
-    canvas.add(preview);
-    canvas.bringToFront(preview);
-    return preview;
+    this._setStyle(el, {
+      position: 'fixed',
+      left: '0px',
+      top: '0px',
+      width: '6px',
+      height: '6px',
+      'border-radius': '50%',
+      border: '2px solid',
+      'background-color': 'transparent',
+      'pointer-events': 'none',
+      'z-index': '10000',
+      transform: 'translate(-50%, -50%)',
+      display: 'none'
+    });
+    if (el.dataset) { el.dataset.brushCursor = '1'; }
+    const body = dom?.getBody?.() || null;
+    if (body?.appendChild) { body.appendChild(el); } else { return null; }
+    this._cursorEl = el;
+    this._applyCursorStyle();
+    return el;
   }
 
   /**
-   * 创建画笔位置光标预览。
-   * 由「深色外圈 + 画笔色主圈 + 中心点」组成，确保在浅色/深色背景上都清晰可见。
+   * 把光标移动到鼠标屏幕坐标并显示，同时记录该坐标。
+   * @param {number} clientX
+   * @param {number} clientY
    */
-  _createCursorPreviewObject() {
-    const color = normalizeColor(this.options.color, '#d83b31');
-    const r = Math.max(this.options.width / 2, 3);
-
-    return new fabric.Group([
-      // 外圈：半透明深色描边，保证在浅色/深色背景上都有对比
-      new fabric.Circle({
-        radius: r + 2,
-        fill: 'transparent',
-        stroke: 'rgba(0, 0, 0, 0.35)',
-        strokeWidth: 2,
-        strokeUniform: true,
-        objectCaching: false,
-      }),
-      // 主圈：画笔颜色
-      new fabric.Circle({
-        radius: r,
-        fill: this._colorToRgba(color, 0.18),
-        stroke: color,
-        strokeWidth: 1.5,
-        strokeUniform: true,
-        objectCaching: false,
-      }),
-      // 中心点：指示精确落笔位置
-      new fabric.Circle({
-        radius: Math.max(1.5, Math.min(3, r * 0.35)),
-        fill: color,
-        stroke: 'rgba(255, 255, 255, 0.55)',
-        strokeWidth: 0.5,
-        strokeUniform: true,
-        objectCaching: false,
-      }),
-    ], {
-      left: 0,
-      top: 0,
-      originX: 'center',
-      originY: 'center',
-      selectable: false,
-      evented: false,
-      excludeFromLayer: true,
-      excludeFromProperty: true,
-      excludeFromHistory: true,
-      excludeFromExport: true,
-      objectCaching: false,
-      visible: false,
+  _showCursorAtClient(clientX, clientY) {
+    if (typeof clientX !== 'number' || typeof clientY !== 'number') return;
+    const el = this._ensureCursorEl();
+    if (!el) return;
+    this._lastClientPoint = { clientX, clientY };
+    this._setStyle(el, {
+      left: `${clientX}px`,
+      top: `${clientY}px`,
+      display: 'block'
     });
   }
 
-  _updateCursorPreviewStyle() {
-    const preview = this._cursorPreview;
-    if (!preview) return;
-
+  /**
+   * 应用画笔颜色/粗细/缩放对应的光圈样式。
+   * 画布上的笔迹宽度是场景单位，屏幕直径 = 宽度 × 当前缩放。
+   */
+  _applyCursorStyle() {
+    const el = this._cursorEl;
+    if (!el) return;
     const color = normalizeColor(this.options.color, '#d83b31');
-    const r = Math.max(this.options.width / 2, 3);
-    const children = preview.getObjects ? preview.getObjects() : [];
+    const zoom = Number(this.canvasManager?.zoomLevel) || 1;
+    const diameter = Math.max(this.options.width * zoom, 6);
+    this._setStyle(el, {
+      width: `${diameter}px`,
+      height: `${diameter}px`,
+      'border-color': color,
+      'background-color': this._colorToRgba(color, 0.16)
+    });
+  }
 
-    if (children[0]) children[0].set({ radius: r + 2 });
-    if (children[1]) {
-      children[1].set({
-        radius: r,
-        fill: this._colorToRgba(color, 0.18),
-        stroke: color,
-      });
+  _setStyle(el, props) {
+    if (!el?.style) return;
+    for (const [key, value] of Object.entries(props)) {
+      if (typeof el.style.setProperty === 'function') {
+        el.style.setProperty(key, String(value));
+      } else {
+        el.style[key] = value;
+      }
     }
-    if (children[2]) {
-      children[2].set({
-        radius: Math.max(1.5, Math.min(3, r * 0.35)),
-        fill: color,
-      });
-    }
+  }
 
-    preview.setCoords();
-    this._requestRender();
+  _hideCursorPreview() {
+    if (!this._cursorEl) return;
+    this._setStyle(this._cursorEl, { display: 'none' });
+  }
+
+  _removeCursorEl() {
+    const el = this._cursorEl;
+    if (!el) return;
+    el.parentNode?.removeChild?.(el);
+    this._cursorEl = null;
   }
 
   _colorToRgba(color, alpha) {
@@ -356,39 +386,6 @@ class BrushModule extends BaseModule {
     const g = parseInt(hex.slice(2, 4), 16);
     const b = parseInt(hex.slice(4, 6), 16);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-
-  /**
-   * 画布被重置（撤销/重做、打开新图、导入 ORA）后调用，
-   * 移除旧的光标预览引用，待下次鼠标移动时重建。
-   */
-  _invalidateCursorPreview() {
-    const canvas = this.canvasManager.canvas;
-    if (this._cursorPreview && canvas) {
-      canvas.remove(this._cursorPreview);
-    }
-    this._cursorPreview = null;
-  }
-
-  _hideCursorPreview() {
-    if (!this._cursorPreview) return;
-
-    this._cursorPreview.set('visible', false);
-    this._requestRender();
-  }
-
-  _removeCursorPreview() {
-    if (!this._cursorPreview) return;
-
-    const canvas = this.canvasManager.canvas;
-    if (canvas) {
-      canvas.remove(this._cursorPreview);
-    }
-    this._cursorPreview = null;
-  }
-
-  _requestRender() {
-    _requestRender(this.canvasManager.canvas);
   }
 
   _ensureBrush() {

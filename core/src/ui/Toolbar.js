@@ -174,6 +174,10 @@ class Toolbar {
       eventBus.on('toolbar:collapsedChanged', (value) => {
         this._applyToolbarState(value);
       }),
+      // Ctrl+B 由 App 捕获后转派，复用与切换按钮完全相同的展开/收起逻辑
+      eventBus.on('toolbar:toggleRequested', () => {
+        this._toggleCollapsed();
+      }),
       eventBus.on('toolbar:toggleVisibleChanged', (value) => {
         this._applyToggleVisible(value);
       }),

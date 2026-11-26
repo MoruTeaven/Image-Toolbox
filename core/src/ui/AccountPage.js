@@ -3,6 +3,7 @@ import { SIDE_PANEL_LAYOUT_KEY, SIDE_PANEL_LAYOUTS } from './SidePanelTabs.js';
 import { THEME_CHOICES, applyThemeChoice, getThemeChoice } from '../utils/theme.js';
 import { updateCategories, CHANGELOG, PLATFORMS, getAppVersion } from '@moruteaven/img-toolbox_changelog';
 import { escapeHTML, escapeAttr } from '../utils/helpers.js';
+import { FEATURE_CREDITS_ENABLED } from '../utils/constants.js';
 import { getSharedIdentity, SESSION_STATUS } from '../identity/IdentityClient.js';
 import {
   AI_CONFIG_FIELDS,
@@ -190,7 +191,11 @@ class AccountPage {
    */
   open(payload = {}) {
     const section = payload && typeof payload === 'object' ? payload.section : '';
-    if (ACCOUNT_SECTIONS.includes(section)) {
+    // 积分未启用时，即便外部 emit account:open + { section: 'credits' }
+    // 也落回「我的」，避免直达被隐藏的分区。
+    if (FEATURE_CREDITS_ENABLED && section === 'credits') {
+      this._activeSection = 'credits';
+    } else if (section && section !== 'credits' && ACCOUNT_SECTIONS.includes(section)) {
       this._activeSection = section;
     }
     this._user = this._getHostUser();
@@ -205,7 +210,7 @@ class AccountPage {
         this._loadProfile();
       }
       // 直达积分分区时拉取积分数据（概览接口会顺带发放今日额度）
-      if (this._activeSection === 'credits' && this._identity.isAuthenticated() && !this._credits) {
+      if (FEATURE_CREDITS_ENABLED && this._activeSection === 'credits' && this._identity.isAuthenticated() && !this._credits) {
         this._loadCredits();
       }
     }).catch(() => {});
@@ -241,7 +246,7 @@ class AccountPage {
 
           <nav class="account-page__nav" aria-label="账户导航">
             ${this._renderNavItem('mine', '我的')}
-            ${this._renderNavItem('credits', '积分')}
+            ${FEATURE_CREDITS_ENABLED ? this._renderNavItem('credits', '积分') : ''}
             ${this._renderNavItem('settings', '设置')}
             ${this._renderNavItem('ai', 'AI 配置')}
             ${this._renderNavItem('updates', '更新记录')}
@@ -286,7 +291,7 @@ class AccountPage {
         this._activeSection = navItem.getAttribute('data-section');
         this._nicknameEditing = false;
         this._render();
-        if (this._activeSection === 'credits' && this._identity.isAuthenticated() && !this._credits) {
+        if (FEATURE_CREDITS_ENABLED && this._activeSection === 'credits' && this._identity.isAuthenticated() && !this._credits) {
           this._loadCredits();
         }
         return;
@@ -453,11 +458,15 @@ class AccountPage {
         return;
       }
       if (accountAction === 'refresh-credits') {
-        this._loadCredits();
+        if (FEATURE_CREDITS_ENABLED) {
+          this._loadCredits();
+        }
         return;
       }
       if (accountAction === 'load-more-tx') {
-        this._loadMoreTx();
+        if (FEATURE_CREDITS_ENABLED) {
+          this._loadMoreTx();
+        }
         return;
       }
 
@@ -531,6 +540,13 @@ class AccountPage {
         return;
       }
       setAiConfigField(field, target.value);
+      // 系统提示词字数就地更新，不触发整页重渲染（避免打断输入焦点）
+      if (field === 'systemPrompt') {
+        const counter = this._el.querySelector('[data-ai-prompt-counter]');
+        if (counter) {
+          counter.textContent = `${target.value.length} / ${AI_CONFIG_FIELDS.systemPrompt.maxlength}`;
+        }
+      }
     });
 
     this._el.addEventListener('error', (e) => {
@@ -572,7 +588,7 @@ class AccountPage {
     if (this._activeSection === 'settings') {
       return this._renderSettings();
     }
-    if (this._activeSection === 'credits') {
+    if (FEATURE_CREDITS_ENABLED && this._activeSection === 'credits') {
       return this._renderCredits();
     }
     if (this._activeSection === 'ai') {
@@ -690,7 +706,7 @@ class AccountPage {
         <div class="account-card__label">积分</div>
         <div class="account-card__body">
           <h2>登录后查看积分</h2>
-          <p>登录后可以查看积分余额与流水，每天还可领取 7 积分免费额度（UTC 零点重置）。</p>
+          <p>登录后可以查看积分余额与流水，每天有 7 积分免费额度，零点自动刷新、未用完不结转。</p>
           <button class="account-page__btn account-page__btn--primary" type="button" data-action="login">登录 / 注册</button>
         </div>
       </div>
@@ -703,11 +719,7 @@ class AccountPage {
     }
 
     if (this._creditsLoading && !this._credits) {
-      return `
-        <div class="account-card">
-          <div class="account-page__loading">加载中…</div>
-        </div>
-      `;
+      return this._renderCreditsSkeleton();
     }
 
     // 后端尚无积分路由（如未切流的旧版后端）：温和提示，不当作错误
@@ -717,7 +729,7 @@ class AccountPage {
           <div class="account-card__label">积分</div>
           <div class="account-card__body">
             <h2>积分功能即将上线</h2>
-            <p>积分余额与流水正在准备中，更新后即可查看。每天还可领取 7 积分免费额度。</p>
+            <p>积分余额与流水正在准备中，更新后即可查看。每天有 7 积分免费额度，零点自动刷新。</p>
           </div>
         </div>
       `;
@@ -736,23 +748,149 @@ class AccountPage {
     }
 
     const credits = this._credits || {};
-    const balance = credits.balance || '0.00';
-    const earned = credits.totalEarned || '0.00';
-    const spent = credits.totalSpent || '0.00';
-    const dailyDate = credits.dailyGrantDate || null;
-    const dailyHint = dailyDate
-      ? `今日免费额度已于 ${this._escapeHTML(dailyDate)}（UTC）到账`
-      : '今日免费额度尚未到账，查看后自动发放';
 
     return `
       <div class="account-credits">
-        <div class="account-card account-card--credits-hero">
-          <div class="account-card__label">积分余额</div>
-          <div class="account-credits__balance">${this._escapeHTML(balance)}</div>
-          <div class="account-credits__balance-unit">积分</div>
-          <div class="account-credits__daily">${this._escapeHTML(dailyHint)}</div>
-        </div>
+        ${this._renderCreditPools(credits)}
+        ${this._renderCreditsStats(credits)}
+        ${this._renderCreditsTxCard()}
+      </div>
+    `;
+  }
 
+  /** 两个积分池并列展示：每日额度池（当日有效）+ 加量包池（永久有效） */
+  _renderCreditPools(credits) {
+    return `
+        <div class="account-pools">
+          ${this._renderDailyPool(credits)}
+          ${this._renderBalancePool(credits)}
+        </div>
+    `;
+  }
+
+  /**
+   * 每日额度信息：兼容旧后端。
+   * 生产若仍是旧后端（未返回 dailyCredits / dailyResetAt），用「满额 + 本地计算的下次
+   * UTC 零点」兜底，保证每日卡始终可见——不能因为后端字段缺失就整卡隐藏。
+   */
+  _dailyCreditInfo(credits) {
+    const hasDaily = credits.dailyCredits !== undefined && credits.dailyResetAt;
+    const total = Number(credits.dailyGrantAmount) || 7;
+    const remaining = hasDaily ? (Number(credits.dailyCredits) || 0) : total;
+    let resetAt = credits.dailyResetAt;
+    if (!resetAt) {
+      const now = new Date();
+      resetAt = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    }
+    return { remaining, total, resetAt };
+  }
+
+  /**
+   * 每日额度池：当日有效、UTC 零点刷新（换算到本地时区），未用完不结转。
+   * 用格数进度点直观展示剩余额度；始终显示。
+   */
+  _renderDailyPool(credits) {
+    const { remaining, total, resetAt } = this._dailyCreditInfo(credits);
+    const resetText = this._escapeHTML(this._formatTime(resetAt));
+    const dots = Array.from({ length: Math.min(total, 14) }, (_, i) =>
+      `<span class="account-daily__dot ${i < remaining ? 'account-daily__dot--on' : ''}"></span>`
+    ).join('');
+    const exhausted = remaining <= 0;
+    const remainingStr = remaining.toFixed(2);
+    const totalStr = total.toFixed(2);
+
+    return `
+          <div class="account-pool account-pool--daily ${exhausted ? 'account-pool--exhausted' : ''}">
+            <div class="account-pool__head">
+              <span class="account-pool__icon">${this._creditIcon('daily')}</span>
+              <span class="account-pool__label">每日免费额度</span>
+            </div>
+            <div class="account-pool__value"><strong>${this._escapeHTML(remainingStr)}</strong><span class="account-pool__of">/ ${this._escapeHTML(totalStr)}</span></div>
+            <div class="account-daily__dots">${dots}</div>
+            <div class="account-pool__foot">
+              <span class="account-pool__hint-icon">${this._creditIcon('clock')}</span>
+              ${exhausted ? '今日额度已用完 · ' : ''}每日 ${resetText} 刷新，未用完不结转
+            </div>
+          </div>
+    `;
+  }
+
+  /**
+   * 加量包池：按到期日从近到远列出各批次；无到期日按永久处理。
+   * 消耗按 FEFO（到期最早优先），临期批次即使当日额度没用完也会先用。
+   */
+  _renderBalancePool(credits) {
+    const balance = credits.balance || '0.00';
+    const packs = Array.isArray(credits.packs) ? credits.packs : [];
+    const rows = packs.map((p) => {
+      const expiry = p.expiresOn
+        ? `${this._escapeHTML(this._formatDate(p.expiresOn))} 到期`
+        : '无到期日';
+      const soon = p.expiresOn && this._isExpiringSoon(p.expiresOn);
+      return `
+            <div class="account-pack-row">
+              <span class="account-pack-row__amount">${this._escapeHTML(p.remaining)}</span>
+              <span class="account-pack-row__expiry ${soon ? 'account-pack-row__expiry--soon' : ''}">${expiry}</span>
+            </div>
+          `;
+    }).join('');
+
+    return `
+          <div class="account-pool account-pool--balance">
+            <div class="account-pool__head">
+              <span class="account-pool__icon">${this._creditIcon('pack')}</span>
+              <span class="account-pool__label">加量包</span>
+            </div>
+            <div class="account-pool__value"><strong>${this._escapeHTML(balance)}</strong><span class="account-pool__of">积分</span></div>
+            ${rows ? `<div class="account-pack-list">${rows}</div>` : ''}
+          </div>
+    `;
+  }
+
+  /** 积分模块内联 SVG 图标（不用 emoji，统一 currentColor 跟随主题） */
+  _creditIcon(name) {
+    const icons = {
+      daily: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+      pack: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>',
+      clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+      check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>',
+      spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></svg>',
+      shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+      link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
+      layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>',
+      chip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>',
+      bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+      trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>',
+      plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>',
+      image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+      cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.98A6 6 0 0 0 6.2 9.3 4 4 0 0 0 6.5 19h11z"/></svg>',
+      edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 11.5-11.5z"/></svg>',
+    };
+    return icons[name] || '';
+  }
+
+  /** yyyy-mm-dd → 本地可读日期（按 UTC 解析，避免时区把日期挪前一天） */
+  _formatDate(ymd) {
+    const d = new Date(`${ymd}T00:00:00Z`);
+    if (isNaN(d.getTime())) {
+      return ymd;
+    }
+    return d.toLocaleDateString('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC'
+    });
+  }
+
+  /** 到期日 <= 今天 → 临期/已到期，UI 高亮提醒优先消耗 */
+  _isExpiringSoon(ymd) {
+    const today = new Date().toISOString().slice(0, 10);
+    return ymd <= today;
+  }
+
+  /** 累计获得 / 累计消耗 */
+  _renderCreditsStats(credits) {
+    const earned = credits.totalEarned || '0.00';
+    const spent = credits.totalSpent || '0.00';
+    return `
         <div class="account-credits__stats">
           <div class="account-credits__stat">
             <span class="account-credits__stat-label">累计获得</span>
@@ -763,13 +901,42 @@ class AccountPage {
             <span class="account-credits__stat-value">${this._escapeHTML(spent)}</span>
           </div>
         </div>
+    `;
+  }
 
+  /** 流水卡 */
+  _renderCreditsTxCard() {
+    return `
         <div class="account-card">
           <div class="account-card__header">
             <div class="account-card__label">积分流水</div>
             <button class="account-page__btn account-page__btn--small" type="button" data-action="refresh-credits">刷新</button>
           </div>
           ${this._renderCreditsTxList()}
+        </div>
+    `;
+  }
+
+  /** 积分加载骨架屏：结构与真实页面一致，避免加载完成后的布局跳动 */
+  _renderCreditsSkeleton() {
+    const bar = (w) => `<span class="account-skeleton__bar" style="width:${w}"></span>`;
+    const stat = () => `
+          <div class="account-credits__stat">
+            ${bar('50%')}${bar('70%')}
+          </div>`;
+    const pool = (withDots) => `
+          <div class="account-pool">
+            ${bar('50%')}${bar('40%')}${withDots ? `<span class="account-skeleton__dots">${Array.from({ length: 7 }, () => '<i></i>').join('')}</span>` : ''}${bar('80%')}
+          </div>`;
+    return `
+      <div class="account-credits account-credits--skeleton" aria-busy="true" aria-label="积分加载中">
+        <div class="account-pools">${pool(true)}${pool(false)}</div>
+        <div class="account-credits__stats">${stat()}${stat()}</div>
+        <div class="account-card">
+          <div class="account-card__header">${bar('30%')}${bar('16%')}</div>
+          <div class="account-skeleton__rows">
+            ${Array.from({ length: 4 }, () => `<div class="account-skeleton__row">${bar('22%')}${bar('12%')}${bar('18%')}${bar('26%')}</div>`).join('')}
+          </div>
         </div>
       </div>
     `;
@@ -816,7 +983,7 @@ class AccountPage {
 
   /** 加载积分概览与流水（概览接口会顺带发放今日免费额度） */
   async _loadCredits() {
-    if (this._creditsLoading) {
+    if (!FEATURE_CREDITS_ENABLED || this._creditsLoading) {
       return;
     }
     this._creditsLoading = true;
@@ -848,7 +1015,7 @@ class AccountPage {
 
   /** 流水游标翻页 */
   async _loadMoreTx() {
-    if (!this._txCursor) {
+    if (!FEATURE_CREDITS_ENABLED || !this._txCursor) {
       return;
     }
     try {
@@ -1074,7 +1241,8 @@ class AccountPage {
     if (badge) {
       badge.classList.toggle('account-page__ai-status--ready', status.ready);
       badge.classList.toggle('account-page__ai-status--unavailable', !status.ready);
-      badge.textContent = status.ready ? '云端 AI 已就绪' : '云端 AI 未配置';
+      // 文案与 _renderAiConfig 初始渲染保持一致，避免编辑地址后局部刷新时跳变
+      badge.textContent = status.ready ? '连接就绪' : '尚未配置';
     }
     const reasonEl = this._el.querySelector('[data-ai-status-reason]');
     if (reasonEl) {
@@ -1113,6 +1281,11 @@ class AccountPage {
     const ready = status.ready;
     const systemPrompt = config.systemPrompt || '';
     const systemPromptField = AI_CONFIG_FIELDS.systemPrompt;
+    // 控制台指标：服务商总数、模型总数、当前使用的模型，均从配置单一来源派生
+    const providerCount = providers.length;
+    const modelCount = providers.reduce((sum, provider) => sum + provider.models.length, 0);
+    const currentModel = config.model || '—';
+    const promptLength = systemPrompt.length;
 
     // 左侧当前编辑项：先看用户点过哪个，再回退到正在使用的提供商，最后取第一个
     const editingId = (this._aiProviderId && providers.some((p) => p.id === this._aiProviderId))
@@ -1128,13 +1301,20 @@ class AccountPage {
         const meta = [
           `${provider.models.length} 个模型`,
           provider.baseUrl ? '' : '缺地址',
-          inUse ? '使用中' : '',
           provider.hasKey ? '' : '缺 Key'
         ].filter(Boolean).join(' · ');
+        const badge = inUse
+          ? `<span class="ai-provider-item__badge">${this._creditIcon('check')} 使用中</span>`
+          : '';
+        const dotClass = !provider.baseUrl ? ' ai-provider-item__dot--warn' : (inUse ? ' ai-provider-item__dot--live' : '');
         return `
           <button type="button" class="ai-provider-item${provider.id === editingId ? ' ai-provider-item--editing' : ''}${inUse ? ' ai-provider-item--in-use' : ''}${provider.baseUrl ? '' : ' ai-provider-item--incomplete'}"
                   data-ai-provider-open="${provider.id}">
-            <span class="ai-provider-item__name">${this._escapeHTML(provider.label || '未命名服务商')}</span>
+            <span class="ai-provider-item__top">
+              <span class="ai-provider-item__dot${dotClass}"></span>
+              <span class="ai-provider-item__name">${this._escapeHTML(provider.label || '未命名服务商')}</span>
+              ${badge}
+            </span>
             <span class="ai-provider-item__meta">${this._escapeHTML(meta)}</span>
           </button>
         `;
@@ -1199,49 +1379,91 @@ class AccountPage {
       : '<div class="ai-config-detail ai-config-detail--empty">在左侧选择或添加一个提供商</div>';
 
     return `
-      <div class="account-card account-card--ai-status">
-        <div class="account-card__label">AI</div>
-        <div class="account-card__value">配置状态</div>
-        <p>配置完成后，在编辑器左侧选「AI 修图」工具，于右侧栏直接写提示词即可让 AI 编辑当前图片。</p>
-        <div class="account-page__theme-row">
-          <span class="account-page__ai-status ${ready ? 'account-page__ai-status--ready' : 'account-page__ai-status--unavailable'}"
-                data-ai-status-badge>
-            ${ready ? '云端 AI 已就绪' : '云端 AI 未配置'}
-          </span>
-          ${ready ? `<span class="account-page__ai-key-hint">当前：${this._escapeHTML(config.model)}</span>` : ''}
+      <div class="ai-console ${ready ? 'ai-console--ready' : ''}">
+        <div class="ai-console__glow" aria-hidden="true"></div>
+        <div class="ai-console__grid" aria-hidden="true"></div>
+
+        <div class="ai-console__head">
+          <div class="ai-console__brand">
+            <span class="ai-console__orb ${ready ? 'ai-console__orb--live' : ''}">
+              <span class="ai-console__orb-core">${this._creditIcon('spark')}</span>
+            </span>
+            <div class="ai-console__titles">
+              <div class="ai-console__kicker">IMAGE TOOLBOX · AI ENGINE</div>
+              <h2 class="ai-console__title">云端 AI 控制台</h2>
+              <span class="account-page__ai-status ${ready ? 'account-page__ai-status--ready' : 'account-page__ai-status--unavailable'}"
+                    data-ai-status-badge>
+                ${ready ? '连接就绪' : '尚未配置'}
+              </span>
+            </div>
+          </div>
+          <div class="ai-console__metrics">
+            <div class="ai-metric">
+              <span class="ai-metric__icon">${this._creditIcon('link')}</span>
+              <span class="ai-metric__value">${providerCount}</span>
+              <span class="ai-metric__label">服务商</span>
+            </div>
+            <div class="ai-metric">
+              <span class="ai-metric__icon">${this._creditIcon('layers')}</span>
+              <span class="ai-metric__value">${modelCount}</span>
+              <span class="ai-metric__label">模型</span>
+            </div>
+            <div class="ai-metric ai-metric--wide">
+              <span class="ai-metric__icon">${this._creditIcon('chip')}</span>
+              <span class="ai-metric__value ai-metric__value--text">${this._escapeHTML(currentModel)}</span>
+              <span class="ai-metric__label">当前模型</span>
+            </div>
+          </div>
         </div>
+
+        <div class="ai-pipeline" aria-hidden="true">
+          <span class="ai-pipeline__node">${this._creditIcon('image')}<em>当前图片</em></span>
+          <span class="ai-pipeline__line"><i></i></span>
+          <span class="ai-pipeline__node">${this._creditIcon('edit')}<em>提示词</em></span>
+          <span class="ai-pipeline__line"><i></i></span>
+          <span class="ai-pipeline__node ai-pipeline__node--accent">${this._creditIcon('cloud')}<em>AI 服务商</em></span>
+          <span class="ai-pipeline__line"><i></i></span>
+          <span class="ai-pipeline__node">${this._creditIcon('spark')}<em>编辑结果</em></span>
+        </div>
+
+        <p class="ai-console__desc">配置完成后，在编辑器左侧选「AI 修图」工具，在右侧栏写提示词，即可让 AI 编辑当前图片。</p>
         ${ready ? '' : `<p class="ai-config-status-reason" data-ai-status-reason>${this._escapeHTML(status.message)}</p>`}
-        <div class="account-page__theme-row">
-          <button class="account-page__btn account-page__btn--primary" type="button" data-ai-action="test">测试连接</button>
-          <button class="account-page__btn" type="button" data-ai-action="clear">清空配置</button>
+        <div class="ai-status-actions">
+          <button class="account-page__btn account-page__btn--primary" type="button" data-ai-action="test">${this._creditIcon('bolt')} 测试连接</button>
+          <button class="account-page__btn" type="button" data-ai-action="clear">${this._creditIcon('trash')} 清空配置</button>
           <span class="account-page__ai-test-result" data-ai-test-result></span>
         </div>
       </div>
 
       <div class="ai-config-split">
         <div class="ai-config-side">
-          <div class="ai-config-side__head">提供商</div>
+          <div class="ai-config-side__head">${this._creditIcon('link')} 服务商</div>
           <div class="ai-config-list">${providerItems}</div>
           <div class="ai-config-side__add">
             <div class="ai-config-add-presets">
               ${AI_SERVICE_PRESETS.filter((preset) => preset.id !== 'custom').map((preset) => `
-                <button class="ai-config-preset" type="button" data-ai-provider-add="${preset.id}">${this._escapeHTML(preset.label)}</button>
+                <button class="ai-config-preset" type="button" data-ai-provider-add="${preset.id}">${this._creditIcon('plus')} ${this._escapeHTML(preset.label)}</button>
               `).join('')}
             </div>
             <input class="account-page__ai-input" type="text" data-ai-new-provider-label
                    maxlength="77" autocomplete="off" placeholder="名称，如 自建网关">
             <input class="account-page__ai-input" type="text" data-ai-new-provider-url
                    maxlength="277" autocomplete="off" spellcheck="false" placeholder="地址，如 https://api.example.com/v1">
-            <button class="account-page__btn" type="button" data-ai-provider-add-custom>添加自定义提供商</button>
+            <button class="account-page__btn" type="button" data-ai-provider-add-custom>${this._creditIcon('plus')} 添加自定义服务商</button>
           </div>
         </div>
 
         ${detail}
       </div>
 
-      <div class="account-card">
-        <div class="account-card__label">AI</div>
-        <div class="account-card__value">${this._escapeHTML(systemPromptField.label)}</div>
+      <div class="account-card account-card--prompt">
+        <div class="ai-prompt__head">
+          <div>
+            <div class="account-card__label">AI</div>
+            <div class="account-card__value">${this._escapeHTML(systemPromptField.label)}</div>
+          </div>
+          <span class="ai-prompt__counter" data-ai-prompt-counter>${promptLength} / ${systemPromptField.maxlength}</span>
+        </div>
         <p>${this._escapeHTML(systemPromptField.description)}</p>
         <textarea class="account-page__ai-input account-page__ai-input--area" rows="7"
                   data-ai-field="systemPrompt" maxlength="${systemPromptField.maxlength}"
@@ -1249,8 +1471,13 @@ class AccountPage {
       </div>
 
       <div class="account-card account-card--ai-note">
-        <div class="account-card__label">隐私</div>
-        <div class="account-card__value">数据去向</div>
+        <div class="ai-note-head">
+          <span class="ai-note-head__icon">${this._creditIcon('shield')}</span>
+          <div>
+            <div class="account-card__label">隐私</div>
+            <div class="account-card__value">数据去向</div>
+          </div>
+        </div>
         <p>云端 AI 只会把你填写的服务地址收到的一张 ≤777px 压缩预览图与提示词发给该服务商；原图不会上传，API Key 只保存在本机、只发往你填写的地址。</p>
       </div>
     `;
@@ -1981,11 +2208,11 @@ class AccountPage {
           </div>
           ${magicLinkSent ? `
             <p class="login-modal__hint" style="text-align:center;color:var(--accent-color,#597EF7);">
-              登录链接已发送到您的邮箱，请查收邮件并点击链接完成登录。
+              验证码已发送到您的邮箱，请在下方输入 7 位验证码完成登录。
             </p>
             <div class="login-modal__field">
-              <label>或手动输入链接中的 token</label>
-              <input type="text" id="login-token-input" placeholder="粘贴 Magic Link 中的 token" autocomplete="off">
+              <label>邮箱验证码（7 位）</label>
+              <input type="text" id="login-token-input" placeholder="输入邮件中的 7 位验证码" autocomplete="one-time-code" maxlength="7" style="letter-spacing:4px;font-size:18px;text-align:center;">
             </div>
             <button class="login-modal__btn login-modal__btn--primary" type="button" data-modal-action="verify-magic-link">验证并登录</button>
           ` : `
@@ -2050,8 +2277,8 @@ class AccountPage {
       this._magicLinkEmail = email;
       await this._identity.requestMagicLink(email);
       this._magicLinkSending = 'done';
-      eventBus.emit('toast:show', { message: '登录链接已发送，请查收邮件', type: 'success' });
-      this._openLoginModal(); // 重新渲染弹窗，显示 token 输入框
+      eventBus.emit('toast:show', { message: '验证码已发送到您的邮箱，请查收', type: 'success' });
+      this._openLoginModal(); // 重新渲染弹窗，显示验证码输入框
     } catch (e) {
       eventBus.emit('toast:show', { message: e?.message || '发送失败', type: 'error' });
       this._magicLinkSending = false;
@@ -2061,13 +2288,20 @@ class AccountPage {
     }
   }
 
-  async _handleVerifyMagicLink(token) {
-    if (!token || !token.trim()) {
-      eventBus.emit('toast:show', { message: '请输入登录链接中的 token', type: 'error' });
+  async _handleVerifyMagicLink(code) {
+    if (!code || !code.trim()) {
+      eventBus.emit('toast:show', { message: '请输入邮件中的 7 位验证码', type: 'error' });
       return;
     }
     try {
-      await this._identity.verifyMagicLink(token.trim());
+      // 用 7 位短验证码登录（码即凭证）。如果用户输入的是历史邮件里的长 token，
+      // 长度不是 7 位，自动回退到旧的 token 验证，保持向后兼容。
+      const value = code.trim();
+      if (/^[23456789A-HJ-NP-Za-hj-np-z]{7}$/.test(value)) {
+        await this._identity.verifyMagicCode(value);
+      } else {
+        await this._identity.verifyMagicLink(value);
+      }
       this._closeLoginModal();
       this._magicLinkSending = false;
       this._magicLinkEmail = '';

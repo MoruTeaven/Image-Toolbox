@@ -50,7 +50,7 @@
  * 修改此处即代表发版意图，其余引用点由构建期校验强制同步。
  * @type {string}
  */
-export const APP_VERSION = '3.0.1-dev';
+export const APP_VERSION = '3.0.2-dev';
 
 /**
  * 版本记录条目结构
@@ -68,15 +68,32 @@ export const APP_VERSION = '3.0.1-dev';
  */
 export const CHANGELOG = [
   {
-    version: '3.0.1-dev',
-    date: '2026-11-10',
+    version: '3.0.2-dev',
+    date: '2026-11-26',
     changes: {
       added: [
-        { text: '新增账号自动登录：打开插件自动恢复登录状态，登录过期自动续期，网络不稳时不再被误登出', platforms: null },
-        { text: '新增积分页：查看积分余额、累计获得与消耗，以及积分流水', platforms: null }
+        { text: '邮箱登录改用 7 位验证码：输入邮件里的验证码即可登录，不再需要从链接里复制一长串字符', platforms: null },
+        { text: '新增 Ctrl+B 打开或收起左侧工具栏', platforms: null },
+        { text: '新增按住空格拖动平移画布，放大后查看图片更方便', platforms: null }
+      ],
+      fixed: [],
+      improved: [
+        { text: '优化 AI 配置页布局，状态、服务商、模型与提示词一目了然', platforms: null }
+      ],
+      adjusted: [],
+      removed: []
+    }
+  },
+  {
+    version: '3.0.1',
+    date: '2026-11-25',
+    changes: {
+      added: [
+        { text: '新增账号自动登录：打开插件自动恢复登录状态，登录过期自动续期，网络不稳时不再被误登出', platforms: null }
       ],
       fixed: [
-        { text: '修复保存或复制图片后分辨率与原图不一致的问题', platforms: null }
+        { text: '修复保存或复制图片后分辨率与原图不一致的问题', platforms: null },
+        { text: '修复画笔光标跟随有时不显示、绘制及缩放后不跟随的问题，光标改为单个圆圈', platforms: null }
       ],
       improved: [],
       adjusted: [],

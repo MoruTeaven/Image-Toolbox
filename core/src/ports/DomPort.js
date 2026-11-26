@@ -36,9 +36,9 @@ let _port = null;
  * @property {() => object|null} getActiveElement 取当前聚焦元素
  * @property {(tag: string) => object|null} createElement 创建元素
  * @property {(type: string, handler: Function, options?: object) => void} onDocument 绑定文档级事件
- * @property {(type: string, handler: Function) => void} offDocument 解绑文档级事件
+ * @property {(type: string, handler: Function, options?: object|boolean) => void} offDocument 解绑文档级事件（capture 需与绑定时一致）
  * @property {(el: object|null, type: string, handler: Function, options?: object) => void} onElement 绑定元素事件
- * @property {(el: object|null, type: string, handler: Function) => void} offElement 解绑元素事件
+ * @property {(el: object|null, type: string, handler: Function, options?: object|boolean) => void} offElement 解绑元素事件（capture 需与绑定时一致）
  * @property {(media: string) => object|null} matchMedia 查询媒体条件
  * @property {() => number} getViewportWidth 视口宽度
  * @property {() => number} getViewportHeight 视口高度
@@ -101,9 +101,9 @@ export function createBrowserDomPort() {
     createElement: (tag) => doc?.createElement?.(tag) ?? null,
 
     onDocument: (type, handler, options) => doc?.addEventListener?.(type, handler, options),
-    offDocument: (type, handler) => doc?.removeEventListener?.(type, handler),
+    offDocument: (type, handler, options) => doc?.removeEventListener?.(type, handler, options),
     onElement: (el, type, handler, options) => el?.addEventListener?.(type, handler, options),
-    offElement: (el, type, handler) => el?.removeEventListener?.(type, handler),
+    offElement: (el, type, handler, options) => el?.removeEventListener?.(type, handler, options),
 
     matchMedia: (media) => win?.matchMedia?.(media) ?? null,
     getViewportWidth: () => win?.innerWidth ?? 0,
