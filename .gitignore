@@ -1,3 +1,4 @@
+# 构建产物（pnpm build 可重新生成，绝不入仓）
 /dist/
 /dist-proto/
 /.npm-cache/
@@ -6,6 +7,7 @@ core/node_modules/
 # pnpm workspace 子包的 node_modules（workspace 成员：core + packages/* + apps/*）
 packages/*/node_modules/
 apps/*/node_modules/
+# 打包发布暂存目录（构建脚本生成，非源码）
 /release/
 /package-lock.json
 /.pnpm-store/
