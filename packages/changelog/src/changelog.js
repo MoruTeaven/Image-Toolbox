@@ -78,7 +78,7 @@ export const CHANGELOG = [
       ],
       fixed: [],
       improved: [
-        { text: '优化 AI 配置页布局，状态、服务商、模型与提示词一目了然', platforms: null }
+        { text: '优化 AI 配置页布局，状态与配置更清晰', platforms: null }
       ],
       adjusted: [],
       removed: []

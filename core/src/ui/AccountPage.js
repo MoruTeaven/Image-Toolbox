@@ -1242,7 +1242,7 @@ class AccountPage {
       badge.classList.toggle('account-page__ai-status--ready', status.ready);
       badge.classList.toggle('account-page__ai-status--unavailable', !status.ready);
       // 文案与 _renderAiConfig 初始渲染保持一致，避免编辑地址后局部刷新时跳变
-      badge.textContent = status.ready ? '连接就绪' : '尚未配置';
+      badge.textContent = status.ready ? '已就绪' : '未配置';
     }
     const reasonEl = this._el.querySelector('[data-ai-status-reason]');
     if (reasonEl) {
@@ -1281,9 +1281,6 @@ class AccountPage {
     const ready = status.ready;
     const systemPrompt = config.systemPrompt || '';
     const systemPromptField = AI_CONFIG_FIELDS.systemPrompt;
-    // 控制台指标：服务商总数、模型总数、当前使用的模型，均从配置单一来源派生
-    const providerCount = providers.length;
-    const modelCount = providers.reduce((sum, provider) => sum + provider.models.length, 0);
     const currentModel = config.model || '—';
     const promptLength = systemPrompt.length;
 
@@ -1379,54 +1376,21 @@ class AccountPage {
       : '<div class="ai-config-detail ai-config-detail--empty">在左侧选择或添加一个提供商</div>';
 
     return `
-      <div class="ai-console ${ready ? 'ai-console--ready' : ''}">
-        <div class="ai-console__glow" aria-hidden="true"></div>
-        <div class="ai-console__grid" aria-hidden="true"></div>
-
-        <div class="ai-console__head">
-          <div class="ai-console__brand">
-            <span class="ai-console__orb ${ready ? 'ai-console__orb--live' : ''}">
-              <span class="ai-console__orb-core">${this._creditIcon('spark')}</span>
-            </span>
-            <div class="ai-console__titles">
-              <div class="ai-console__kicker">IMAGE TOOLBOX · AI ENGINE</div>
-              <h2 class="ai-console__title">云端 AI 控制台</h2>
+      <div class="account-card account-card--ai-status ${ready ? 'account-card--ai-ready' : ''}">
+        <div class="status-card__head">
+          <span class="status-card__icon">${this._creditIcon('spark')}</span>
+          <div class="status-card__titles">
+            <div class="status-card__title">云端 AI</div>
+            <div class="status-card__sub">
               <span class="account-page__ai-status ${ready ? 'account-page__ai-status--ready' : 'account-page__ai-status--unavailable'}"
                     data-ai-status-badge>
-                ${ready ? '连接就绪' : '尚未配置'}
+                ${ready ? '已就绪' : '未配置'}
               </span>
-            </div>
-          </div>
-          <div class="ai-console__metrics">
-            <div class="ai-metric">
-              <span class="ai-metric__icon">${this._creditIcon('link')}</span>
-              <span class="ai-metric__value">${providerCount}</span>
-              <span class="ai-metric__label">服务商</span>
-            </div>
-            <div class="ai-metric">
-              <span class="ai-metric__icon">${this._creditIcon('layers')}</span>
-              <span class="ai-metric__value">${modelCount}</span>
-              <span class="ai-metric__label">模型</span>
-            </div>
-            <div class="ai-metric ai-metric--wide">
-              <span class="ai-metric__icon">${this._creditIcon('chip')}</span>
-              <span class="ai-metric__value ai-metric__value--text">${this._escapeHTML(currentModel)}</span>
-              <span class="ai-metric__label">当前模型</span>
+              ${ready ? `<span class="status-card__model">当前模型：${this._escapeHTML(currentModel)}</span>` : ''}
             </div>
           </div>
         </div>
-
-        <div class="ai-pipeline" aria-hidden="true">
-          <span class="ai-pipeline__node">${this._creditIcon('image')}<em>当前图片</em></span>
-          <span class="ai-pipeline__line"><i></i></span>
-          <span class="ai-pipeline__node">${this._creditIcon('edit')}<em>提示词</em></span>
-          <span class="ai-pipeline__line"><i></i></span>
-          <span class="ai-pipeline__node ai-pipeline__node--accent">${this._creditIcon('cloud')}<em>AI 服务商</em></span>
-          <span class="ai-pipeline__line"><i></i></span>
-          <span class="ai-pipeline__node">${this._creditIcon('spark')}<em>编辑结果</em></span>
-        </div>
-
-        <p class="ai-console__desc">配置完成后，在编辑器左侧选「AI 修图」工具，在右侧栏写提示词，即可让 AI 编辑当前图片。</p>
+        <p class="status-card__desc">配置完成后，在编辑器左侧选「AI 修图」工具，在右侧栏写提示词，即可让 AI 编辑当前图片。</p>
         ${ready ? '' : `<p class="ai-config-status-reason" data-ai-status-reason>${this._escapeHTML(status.message)}</p>`}
         <div class="ai-status-actions">
           <button class="account-page__btn account-page__btn--primary" type="button" data-ai-action="test">${this._creditIcon('bolt')} 测试连接</button>
