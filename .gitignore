@@ -3,6 +3,9 @@
 /.npm-cache/
 /node_modules/
 core/node_modules/
+# pnpm workspace 子包的 node_modules（workspace 成员：core + packages/* + apps/*）
+packages/*/node_modules/
+apps/*/node_modules/
 /release/
 /package-lock.json
 /.pnpm-store/
