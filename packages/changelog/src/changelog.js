@@ -77,7 +77,9 @@ export const CHANGELOG = [
         { text: '新增按住空格拖动平移画布，放大后查看图片更方便', platforms: null }
       ],
       fixed: [],
-      improved: [],
+      improved: [
+        { text: '优化 AI 配置页布局，状态、服务商、模型与提示词一目了然', platforms: null }
+      ],
       adjusted: [],
       removed: []
     }

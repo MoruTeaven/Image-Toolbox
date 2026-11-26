@@ -540,6 +540,13 @@ class AccountPage {
         return;
       }
       setAiConfigField(field, target.value);
+      // 系统提示词字数就地更新，不触发整页重渲染（避免打断输入焦点）
+      if (field === 'systemPrompt') {
+        const counter = this._el.querySelector('[data-ai-prompt-counter]');
+        if (counter) {
+          counter.textContent = `${target.value.length} / ${AI_CONFIG_FIELDS.systemPrompt.maxlength}`;
+        }
+      }
     });
 
     this._el.addEventListener('error', (e) => {
@@ -849,6 +856,15 @@ class AccountPage {
       check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>',
       spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></svg>',
       shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+      link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
+      layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>',
+      chip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>',
+      bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+      trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>',
+      plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>',
+      image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+      cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.98A6 6 0 0 0 6.2 9.3 4 4 0 0 0 6.5 19h11z"/></svg>',
+      edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 11.5-11.5z"/></svg>',
     };
     return icons[name] || '';
   }
@@ -1225,7 +1241,8 @@ class AccountPage {
     if (badge) {
       badge.classList.toggle('account-page__ai-status--ready', status.ready);
       badge.classList.toggle('account-page__ai-status--unavailable', !status.ready);
-      badge.textContent = status.ready ? '已就绪' : '未配置';
+      // 文案与 _renderAiConfig 初始渲染保持一致，避免编辑地址后局部刷新时跳变
+      badge.textContent = status.ready ? '连接就绪' : '尚未配置';
     }
     const reasonEl = this._el.querySelector('[data-ai-status-reason]');
     if (reasonEl) {
@@ -1264,6 +1281,11 @@ class AccountPage {
     const ready = status.ready;
     const systemPrompt = config.systemPrompt || '';
     const systemPromptField = AI_CONFIG_FIELDS.systemPrompt;
+    // 控制台指标：服务商总数、模型总数、当前使用的模型，均从配置单一来源派生
+    const providerCount = providers.length;
+    const modelCount = providers.reduce((sum, provider) => sum + provider.models.length, 0);
+    const currentModel = config.model || '—';
+    const promptLength = systemPrompt.length;
 
     // 左侧当前编辑项：先看用户点过哪个，再回退到正在使用的提供商，最后取第一个
     const editingId = (this._aiProviderId && providers.some((p) => p.id === this._aiProviderId))
@@ -1284,10 +1306,15 @@ class AccountPage {
         const badge = inUse
           ? `<span class="ai-provider-item__badge">${this._creditIcon('check')} 使用中</span>`
           : '';
+        const dotClass = !provider.baseUrl ? ' ai-provider-item__dot--warn' : (inUse ? ' ai-provider-item__dot--live' : '');
         return `
           <button type="button" class="ai-provider-item${provider.id === editingId ? ' ai-provider-item--editing' : ''}${inUse ? ' ai-provider-item--in-use' : ''}${provider.baseUrl ? '' : ' ai-provider-item--incomplete'}"
                   data-ai-provider-open="${provider.id}">
-            <span class="ai-provider-item__name">${this._escapeHTML(provider.label || '未命名服务商')}${badge}</span>
+            <span class="ai-provider-item__top">
+              <span class="ai-provider-item__dot${dotClass}"></span>
+              <span class="ai-provider-item__name">${this._escapeHTML(provider.label || '未命名服务商')}</span>
+              ${badge}
+            </span>
             <span class="ai-provider-item__meta">${this._escapeHTML(meta)}</span>
           </button>
         `;
@@ -1352,53 +1379,91 @@ class AccountPage {
       : '<div class="ai-config-detail ai-config-detail--empty">在左侧选择或添加一个提供商</div>';
 
     return `
-      <div class="account-card account-card--ai-status ${ready ? 'account-card--ai-ready' : ''}">
-        <div class="ai-status-hero">
-          <span class="ai-status-hero__icon">${this._creditIcon('spark')}</span>
-          <div class="ai-status-hero__body">
-            <div class="ai-status-hero__title">云端 AI</div>
-            <div class="account-page__theme-row">
+      <div class="ai-console ${ready ? 'ai-console--ready' : ''}">
+        <div class="ai-console__glow" aria-hidden="true"></div>
+        <div class="ai-console__grid" aria-hidden="true"></div>
+
+        <div class="ai-console__head">
+          <div class="ai-console__brand">
+            <span class="ai-console__orb ${ready ? 'ai-console__orb--live' : ''}">
+              <span class="ai-console__orb-core">${this._creditIcon('spark')}</span>
+            </span>
+            <div class="ai-console__titles">
+              <div class="ai-console__kicker">IMAGE TOOLBOX · AI ENGINE</div>
+              <h2 class="ai-console__title">云端 AI 控制台</h2>
               <span class="account-page__ai-status ${ready ? 'account-page__ai-status--ready' : 'account-page__ai-status--unavailable'}"
                     data-ai-status-badge>
-                ${ready ? '已就绪' : '未配置'}
+                ${ready ? '连接就绪' : '尚未配置'}
               </span>
-              ${ready ? `<span class="account-page__ai-key-hint">当前模型：${this._escapeHTML(config.model)}</span>` : ''}
+            </div>
+          </div>
+          <div class="ai-console__metrics">
+            <div class="ai-metric">
+              <span class="ai-metric__icon">${this._creditIcon('link')}</span>
+              <span class="ai-metric__value">${providerCount}</span>
+              <span class="ai-metric__label">服务商</span>
+            </div>
+            <div class="ai-metric">
+              <span class="ai-metric__icon">${this._creditIcon('layers')}</span>
+              <span class="ai-metric__value">${modelCount}</span>
+              <span class="ai-metric__label">模型</span>
+            </div>
+            <div class="ai-metric ai-metric--wide">
+              <span class="ai-metric__icon">${this._creditIcon('chip')}</span>
+              <span class="ai-metric__value ai-metric__value--text">${this._escapeHTML(currentModel)}</span>
+              <span class="ai-metric__label">当前模型</span>
             </div>
           </div>
         </div>
-        <p class="ai-status-hero__desc">配置完成后，在编辑器左侧选「AI 修图」工具，于右侧栏写提示词即可让 AI 编辑当前图片。</p>
+
+        <div class="ai-pipeline" aria-hidden="true">
+          <span class="ai-pipeline__node">${this._creditIcon('image')}<em>当前图片</em></span>
+          <span class="ai-pipeline__line"><i></i></span>
+          <span class="ai-pipeline__node">${this._creditIcon('edit')}<em>提示词</em></span>
+          <span class="ai-pipeline__line"><i></i></span>
+          <span class="ai-pipeline__node ai-pipeline__node--accent">${this._creditIcon('cloud')}<em>AI 服务商</em></span>
+          <span class="ai-pipeline__line"><i></i></span>
+          <span class="ai-pipeline__node">${this._creditIcon('spark')}<em>编辑结果</em></span>
+        </div>
+
+        <p class="ai-console__desc">配置完成后，在编辑器左侧选「AI 修图」工具，在右侧栏写提示词，即可让 AI 编辑当前图片。</p>
         ${ready ? '' : `<p class="ai-config-status-reason" data-ai-status-reason>${this._escapeHTML(status.message)}</p>`}
         <div class="ai-status-actions">
-          <button class="account-page__btn account-page__btn--primary" type="button" data-ai-action="test">测试连接</button>
-          <button class="account-page__btn" type="button" data-ai-action="clear">清空配置</button>
+          <button class="account-page__btn account-page__btn--primary" type="button" data-ai-action="test">${this._creditIcon('bolt')} 测试连接</button>
+          <button class="account-page__btn" type="button" data-ai-action="clear">${this._creditIcon('trash')} 清空配置</button>
           <span class="account-page__ai-test-result" data-ai-test-result></span>
         </div>
       </div>
 
       <div class="ai-config-split">
         <div class="ai-config-side">
-          <div class="ai-config-side__head">提供商</div>
+          <div class="ai-config-side__head">${this._creditIcon('link')} 服务商</div>
           <div class="ai-config-list">${providerItems}</div>
           <div class="ai-config-side__add">
             <div class="ai-config-add-presets">
               ${AI_SERVICE_PRESETS.filter((preset) => preset.id !== 'custom').map((preset) => `
-                <button class="ai-config-preset" type="button" data-ai-provider-add="${preset.id}">${this._escapeHTML(preset.label)}</button>
+                <button class="ai-config-preset" type="button" data-ai-provider-add="${preset.id}">${this._creditIcon('plus')} ${this._escapeHTML(preset.label)}</button>
               `).join('')}
             </div>
             <input class="account-page__ai-input" type="text" data-ai-new-provider-label
                    maxlength="77" autocomplete="off" placeholder="名称，如 自建网关">
             <input class="account-page__ai-input" type="text" data-ai-new-provider-url
                    maxlength="277" autocomplete="off" spellcheck="false" placeholder="地址，如 https://api.example.com/v1">
-            <button class="account-page__btn" type="button" data-ai-provider-add-custom>添加自定义提供商</button>
+            <button class="account-page__btn" type="button" data-ai-provider-add-custom>${this._creditIcon('plus')} 添加自定义服务商</button>
           </div>
         </div>
 
         ${detail}
       </div>
 
-      <div class="account-card">
-        <div class="account-card__label">AI</div>
-        <div class="account-card__value">${this._escapeHTML(systemPromptField.label)}</div>
+      <div class="account-card account-card--prompt">
+        <div class="ai-prompt__head">
+          <div>
+            <div class="account-card__label">AI</div>
+            <div class="account-card__value">${this._escapeHTML(systemPromptField.label)}</div>
+          </div>
+          <span class="ai-prompt__counter" data-ai-prompt-counter>${promptLength} / ${systemPromptField.maxlength}</span>
+        </div>
         <p>${this._escapeHTML(systemPromptField.description)}</p>
         <textarea class="account-page__ai-input account-page__ai-input--area" rows="7"
                   data-ai-field="systemPrompt" maxlength="${systemPromptField.maxlength}"
