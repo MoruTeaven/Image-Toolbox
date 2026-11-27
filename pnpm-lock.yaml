@@ -14,6 +14,9 @@ importers:
       '@moruteaven/identity-sdk':
         specifier: 0.7.0-dev.0
         version: 0.7.0-dev.0
+      '@tanstack/query-core':
+        specifier: ^5.108.4
+        version: 5.108.4
       ag-psd:
         specifier: ^31.0.3
         version: 31.0.3
@@ -278,6 +281,9 @@ packages:
 
   '@nodable/entities@3.1.0':
     resolution: {integrity: sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ==}
+
+  '@tanstack/query-core@5.108.4':
+    resolution: {integrity: sha512-2Ks5dlLWz4eXJrthOyG0qW3SLt3xx0RrQmAmN0rnmogiaaOYuWiAe6HAm9KE2b2v8nig+vraNz8fsfZ6fF6zFg==}
 
   '@types/esrecurse@4.3.1':
     resolution: {integrity: sha512-xJBAbDifo5hpffDBuHl0Y8ywswbiAp/Wi7Y/GtAgSlZyIABppyurxVueOPE8LUQOxdlgi6Zqce7uoEpqNTeiUw==}
@@ -705,6 +711,8 @@ snapshots:
   '@moruteaven/identity-sdk@0.7.0-dev.0': {}
 
   '@nodable/entities@3.1.0': {}
+
+  '@tanstack/query-core@5.108.4': {}
 
   '@types/esrecurse@4.3.1': {}
 
