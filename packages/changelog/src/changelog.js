@@ -69,9 +69,10 @@ export const APP_VERSION = '3.0.2-dev';
 export const CHANGELOG = [
   {
     version: '3.0.2-dev',
-    date: '2026-11-26',
+    date: '2026-11-28',
     changes: {
       added: [
+        { text: '新增登录账号后使用 Teaven AI 修图，按次消耗积分，每天有 7 积分免费额度', platforms: null },
         { text: '邮箱登录改用 7 位验证码：输入邮件里的验证码即可登录，不再需要从链接里复制一长串字符', platforms: null },
         { text: '新增 Ctrl+B 打开或收起左侧工具栏', platforms: null },
         { text: '新增按住空格拖动平移画布，放大后查看图片更方便', platforms: null }

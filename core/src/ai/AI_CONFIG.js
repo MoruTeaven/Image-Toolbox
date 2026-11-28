@@ -217,6 +217,26 @@ const _readProviders = () => {
 const _writeProviders = (providers) => _writeSync(STORAGE_KEYS.providers, JSON.stringify(providers));
 
 /**
+ * Teaven AI 虚拟服务商：登录账号后按次消耗积分，由后端中转，不存本机 Key。
+ *
+ * 它不是用户配置出来的服务商，因此不进入持久化存储，只在读取视图里注入，
+ * 也不允许增删改（见 updateProvider/removeProvider/addModel/removeModel 的守卫）。
+ * id 与 ai/TeavenCloudProvider.js 的 TEAVEN_CLOUD_PROVIDER_ID 保持一致；
+ * 这里不反过来 import Provider，避免 AI_CONFIG ↔ Provider 循环依赖。
+ */
+const TEAVEN_CLOUD_PROVIDER = {
+  id: 'teaven-cloud',
+  label: 'Teaven AI（登录使用积分）',
+  baseUrl: '',
+  models: ['default'],
+  virtual: true,
+  hasKey: true
+};
+
+/** 已持久化的服务商 + 虚拟 Teaven Cloud（读取视图，仅供展示与选择）。 */
+const _allProviders = () => [TEAVEN_CLOUD_PROVIDER, ..._readProviders()];
+
+/**
  * 旧版单套配置 → 新版两级配置的一次性迁移。
  * 已存在新版配置时不动；旧配置迁移后保留原键（只读，不再写入）。
  */
@@ -258,7 +278,11 @@ function _migrateLegacyConfig() {
  */
 export function listProviders() {
   _migrateLegacyConfig();
-  return _readProviders().map((provider) => {
+  return _allProviders().map((provider) => {
+    // 虚拟服务商不需要 Key，hasKey 直接标记为真，避免 UI 显示「缺 Key」
+    if (provider.virtual) {
+      return { ...provider };
+    }
     const key = getProviderKey(provider.id);
     return { ...provider, key, hasKey: !!key };
   });
@@ -270,7 +294,7 @@ export function listProviders() {
  * @returns {object|null}
  */
 export function getProvider(providerId) {
-  return _readProviders().find((provider) => provider.id === providerId) || null;
+  return _allProviders().find((provider) => provider.id === providerId) || null;
 }
 
 /**
@@ -298,6 +322,9 @@ export function addProvider({ label = '', baseUrl = '' } = {}) {
  * @returns {boolean}
  */
 export function updateProvider(providerId, patch = {}) {
+  if (providerId === TEAVEN_CLOUD_PROVIDER.id) {
+    return false;
+  }
   const providers = _readProviders();
   const target = providers.find((provider) => provider.id === providerId);
   if (!target) {
@@ -319,6 +346,9 @@ export function updateProvider(providerId, patch = {}) {
  * @returns {boolean}
  */
 export function removeProvider(providerId) {
+  if (providerId === TEAVEN_CLOUD_PROVIDER.id) {
+    return false;
+  }
   const providers = _readProviders();
   const next = providers.filter((provider) => provider.id !== providerId);
   if (next.length === providers.length) {
@@ -365,6 +395,9 @@ export function setProviderKey(providerId, apiKey) {
  * @returns {boolean} 是否真的新增了
  */
 export function addModel(providerId, modelName) {
+  if (providerId === TEAVEN_CLOUD_PROVIDER.id) {
+    return false;
+  }
   const name = String(modelName || '').trim();
   if (!name) {
     return false;
@@ -389,6 +422,9 @@ export function addModel(providerId, modelName) {
  * @returns {boolean}
  */
 export function removeModel(providerId, modelName) {
+  if (providerId === TEAVEN_CLOUD_PROVIDER.id) {
+    return false;
+  }
   const providers = _readProviders();
   const target = providers.find((provider) => provider.id === providerId);
   if (!target) {
@@ -418,26 +454,33 @@ export function removeModel(providerId, modelName) {
  */
 export function getActiveSelection() {
   _migrateLegacyConfig();
-  const providers = _readProviders();
-  if (providers.length === 0) {
-    return { providerId: '', model: '' };
-  }
+  const storedProviders = _readProviders();
   const selectedProviderId = _readSync(STORAGE_KEYS.activeProvider) || '';
   const selectedModel = _readSync(STORAGE_KEYS.activeModel) || '';
-  const selected = providers.find((item) => item.id === selectedProviderId);
+
+  // 虚拟 Teaven Cloud 仅在用户显式选中时生效，不参与自动回退——
+  // 否则新用户（或选中项失效的用户）会被默认切到它，违背「点击启用」的约定。
+  if (selectedProviderId === TEAVEN_CLOUD_PROVIDER.id) {
+    return { providerId: TEAVEN_CLOUD_PROVIDER.id, model: 'default' };
+  }
+
+  if (storedProviders.length === 0) {
+    return { providerId: '', model: '' };
+  }
+  const selected = storedProviders.find((item) => item.id === selectedProviderId);
 
   if (selected && selected.models.length > 0) {
     const model = selected.models.includes(selectedModel) ? selectedModel : selected.models[0];
     return { providerId: selected.id, model };
   }
 
-  const usable = providers.find((item) => item.models.length > 0);
+  const usable = storedProviders.find((item) => item.models.length > 0);
   if (usable) {
     const model = usable.models.includes(selectedModel) ? selectedModel : usable.models[0];
     return { providerId: usable.id, model };
   }
 
-  const provider = selected || providers[0];
+  const provider = selected || storedProviders[0];
   return { providerId: provider.id, model: '' };
 }
 
@@ -650,11 +693,16 @@ export function getAiBaseUrlIssue(baseUrl) {
  */
 export function validateAiConfig(config = getAiConfig()) {
   const errors = {};
-  const issue = getAiBaseUrlIssue(config.baseUrl);
-  if (issue === AI_CONFIG_STATUS.NO_BASE_URL) {
-    errors.baseUrl = '请填写服务地址';
-  } else if (issue === AI_CONFIG_STATUS.INSECURE_BASE_URL) {
-    errors.baseUrl = '公网服务地址需要以 https:// 开头（本机或局域网地址可用 http://）';
+  // Teaven Cloud 走后端中转，baseUrl 为空属正常；登录态检查放在执行入口，
+  // 这里只校验「选中了模型」这一条，保持 AI_CONFIG 不依赖 IdentityClient。
+  const isTeavenCloud = getActiveSelection().providerId === 'teaven-cloud';
+  if (!isTeavenCloud) {
+    const issue = getAiBaseUrlIssue(config.baseUrl);
+    if (issue === AI_CONFIG_STATUS.NO_BASE_URL) {
+      errors.baseUrl = '请填写服务地址';
+    } else if (issue === AI_CONFIG_STATUS.INSECURE_BASE_URL) {
+      errors.baseUrl = '公网服务地址需要以 https:// 开头（本机或局域网地址可用 http://）';
+    }
   }
   if (!String(config.model || '').trim()) {
     errors.model = '请填写模型名';
@@ -707,6 +755,12 @@ export function getAiConfigStatus(config = getAiConfig()) {
       providerId,
       model
     };
+  }
+
+  // Teaven Cloud 是虚拟服务商：无 baseUrl/Key 要求，选中模型即为就绪。
+  // 登录态检查放在 AI 执行入口，保持 AI_CONFIG 不依赖 IdentityClient。
+  if (providerId === 'teaven-cloud') {
+    return { ready: true, code: AI_CONFIG_STATUS.READY, message: '', providerId, model };
   }
 
   const issue = getAiBaseUrlIssue(config.baseUrl);

@@ -25,6 +25,7 @@ import {
   setActiveSelection
 } from '../ai/AI_CONFIG.js';
 import { testConnection as testAiConnection } from '../ai/OpenAiCompatProvider.js';
+import { TEAVEN_CLOUD_PROVIDER_ID, testTeavenConnection } from '../ai/TeavenCloudProvider.js';
 
 /**
  * 读取平台标识（全局变量嗅探的回退实现）。
@@ -152,6 +153,9 @@ class AccountPage {
     this._magicLinkSending = false;
     // AI 配置页当前正在编辑的提供商（master-detail 左侧选中项）
     this._aiProviderId = null;
+    // Teaven AI 卡片积分展示（失败不阻塞 UI）
+    this._teavenCredits = null;
+    this._teavenCreditsLoading = false;
 
     // 积分页状态
     this._credits = null;
@@ -212,6 +216,10 @@ class AccountPage {
       // 直达积分分区时拉取积分数据（概览接口会顺带发放今日额度）
       if (FEATURE_CREDITS_ENABLED && this._activeSection === 'credits' && this._identity.isAuthenticated() && !this._credits) {
         this._loadCredits();
+      }
+      // 打开 AI 配置时异步拉取 Teaven 积分供卡片展示（失败静默）
+      if (this._activeSection === 'ai' && this._identity.isAuthenticated()) {
+        this._loadTeavenCredits();
       }
     }).catch(() => {});
   }
@@ -408,6 +416,19 @@ class AccountPage {
         setActiveSelection(providerId, modelName);
         this._render();
         eventBus.emit('toast:show', { message: `已切换到 ${modelName}`, type: 'success' });
+        return;
+      }
+
+      // Teaven AI 启用：切到虚拟服务商，编辑器 AI 修图改走后端积分中转
+      if (this._closest(e.target, '[data-ai-use-teaven]')) {
+        setActiveSelection(TEAVEN_CLOUD_PROVIDER_ID, 'default');
+        this._render();
+        eventBus.emit('toast:show', {
+          message: this._identity.isAuthenticated()
+            ? '已启用 Teaven AI，可在编辑器中使用 AI 修图'
+            : '已启用 Teaven AI，请先登录账号后使用',
+          type: 'success'
+        });
         return;
       }
 
@@ -1259,15 +1280,75 @@ class AccountPage {
    * 本方法只做渲染与派发。
    * @returns {string}
    */
+  /**
+   * Teaven AI 卡片（登录 + 积分中转，Web 端同样可用）。
+   *
+   * 与 BYOK 服务商列表并列展示：用户点「启用」后 setActiveSelection 切到
+   * 虚拟服务商，编辑器 AI 修图即走后端中转。登录态同步判定，积分异步拉取，
+   * 失败只留空不阻塞 UI。
+   * @returns {string}
+   */
+  _renderTeavenAiCard() {
+    const selection = getActiveSelection();
+    const inUse = selection.providerId === TEAVEN_CLOUD_PROVIDER_ID;
+    const loggedIn = this._identity.isAuthenticated();
+    const balance = this._teavenCredits && typeof this._teavenCredits === 'object'
+      ? (this._teavenCredits.balance ?? this._teavenCredits.credits ?? this._teavenCredits.remaining)
+      : undefined;
+
+    const statusText = loggedIn
+      ? (balance === undefined ? '已登录' : `已登录 · 可用积分 ${this._escapeHTML(String(balance))}`)
+      : '未登录';
+    const action = inUse
+      ? '<span class="ai-provider-item__badge">使用中</span>'
+      : `<button class="account-page__btn account-page__btn--primary" type="button" data-ai-use-teaven>${this._creditIcon('spark')} 启用 Teaven AI</button>`;
+
+    return `
+      <div class="account-card account-card--ai-status ${inUse ? 'account-card--ai-ready' : ''}">
+        <div class="status-card__head">
+          <span class="status-card__icon">${this._creditIcon('spark')}</span>
+          <div class="status-card__titles">
+            <div class="status-card__title">Teaven AI</div>
+            <div class="status-card__sub">
+              <span class="account-page__ai-status ${loggedIn ? 'account-page__ai-status--ready' : 'account-page__ai-status--unavailable'}">${statusText}</span>
+            </div>
+          </div>
+        </div>
+        <p class="status-card__desc">登录账号后按次消耗积分使用 AI 修图，登录用户每天有 7 积分免费额度。原图不上传，只发送一张缩略图。</p>
+        <div class="ai-status-actions">${action}</div>
+      </div>
+    `;
+  }
+
+  /**
+   * 拉取 Teaven AI 积分供卡片展示（失败静默，不阻塞 UI）。
+   * @returns {Promise<void>}
+   */
+  async _loadTeavenCredits() {
+    if (this._teavenCreditsLoading || !this._identity.isAuthenticated()) {
+      return;
+    }
+    this._teavenCreditsLoading = true;
+    try {
+      this._teavenCredits = await this._identity.getCredits();
+    } catch (e) {
+      console.warn('[AccountPage] Teaven AI 积分加载失败:', e);
+      this._teavenCredits = null;
+    }
+    this._teavenCreditsLoading = false;
+    this._render();
+  }
+
   _renderAiConfig() {
-    // 网页版不开放自定义服务商：浏览器直连第三方接口受 CORS 限制，
-    // 且不建议让用户在公开网页里粘贴 API Key。这里只给说明，不渲染表单。
+    // 网页版隐藏 BYOK 表单（直连第三方受 CORS 限制且不建议在网页填 Key），
+    // 但 Teaven AI 走后端中转无 CORS 问题，仍正常展示与启用。
     if (this._isWebPlatform()) {
       return `
+        ${this._renderTeavenAiCard()}
         <div class="account-card account-card--ai-note">
           <div class="account-card__label">AI</div>
           <div class="account-card__value">网页版不支持自定义 AI 服务商</div>
-          <p>出于密钥安全与浏览器跨域限制，网页版不提供第三方服务商接入。AI 编辑功能请在 uTools / ZTools 桌面客户端中使用。</p>
+          <p>出于密钥安全与浏览器跨域限制，网页版不提供第三方服务商接入，可使用上方 Teaven AI。桌面客户端（uTools / ZTools）仍可配置自己的服务商。</p>
         </div>
       `;
     }
@@ -1284,15 +1365,33 @@ class AccountPage {
     const currentModel = config.model || '—';
     const promptLength = systemPrompt.length;
 
-    // 左侧当前编辑项：先看用户点过哪个，再回退到正在使用的提供商，最后取第一个
-    const editingId = (this._aiProviderId && providers.some((p) => p.id === this._aiProviderId))
+    // 左侧当前编辑项：只看真实（非虚拟）服务商，Teaven Cloud 有自己的说明卡片，
+    // 不进 BYOK 详情表单；虚拟项不可能被删除/改名，选中它时回退到第一个真实项。
+    const editableProviders = providers.filter((p) => !p.virtual);
+    const editingId = (this._aiProviderId && editableProviders.some((p) => p.id === this._aiProviderId))
       ? this._aiProviderId
-      : (selection.providerId || (providers[0] ? providers[0].id : ''));
-    const editing = providers.find((p) => p.id === editingId) || null;
+      : (editableProviders.some((p) => p.id === selection.providerId)
+        ? selection.providerId
+        : (editableProviders[0] ? editableProviders[0].id : ''));
+    const editing = editableProviders.find((p) => p.id === editingId) || null;
 
     const providerItems = providers.length
       ? providers.map((provider) => {
         const inUse = provider.id === selection.providerId;
+        // 虚拟服务商只读：不显示「缺地址 / 缺 Key」，也不进编辑表单。
+        if (provider.virtual) {
+          return `
+            <button type="button" class="ai-provider-item${inUse ? ' ai-provider-item--in-use' : ''}"
+                    data-ai-use-teaven>
+              <span class="ai-provider-item__top">
+                <span class="ai-provider-item__dot ai-provider-item__dot--live"></span>
+                <span class="ai-provider-item__name">${this._escapeHTML(provider.label)}</span>
+                ${inUse ? `<span class="ai-provider-item__badge">${this._creditIcon('check')} 使用中</span>` : ''}
+              </span>
+              <span class="ai-provider-item__meta">登录使用积分 · 无需 Key</span>
+            </button>
+          `;
+        }
         // 完整性一目了然：缺服务地址的提供商不可能被「使用中」，
         // 但过去列表只标「N 个模型 / 缺 Key」，看不出问题出在地址上。
         const meta = [
@@ -1376,11 +1475,13 @@ class AccountPage {
       : '<div class="ai-config-detail ai-config-detail--empty">在左侧选择或添加一个提供商</div>';
 
     return `
+      ${this._renderTeavenAiCard()}
+
       <div class="account-card account-card--ai-status ${ready ? 'account-card--ai-ready' : ''}">
         <div class="status-card__head">
           <span class="status-card__icon">${this._creditIcon('spark')}</span>
           <div class="status-card__titles">
-            <div class="status-card__title">云端 AI</div>
+            <div class="status-card__title">自定义 AI 服务商（自带 Key）</div>
             <div class="status-card__sub">
               <span class="account-page__ai-status ${ready ? 'account-page__ai-status--ready' : 'account-page__ai-status--unavailable'}"
                     data-ai-status-badge>
@@ -1442,7 +1543,7 @@ class AccountPage {
             <div class="account-card__value">数据去向</div>
           </div>
         </div>
-        <p>云端 AI 只会把你填写的服务地址收到的一张 ≤777px 压缩预览图与提示词发给该服务商；原图不会上传，API Key 只保存在本机、只发往你填写的地址。</p>
+        <p>AI 编辑只发送一张 ≤777px 压缩预览图与提示词，原图不会上传。Teaven AI 的图片与提示词只发给 Teaven 官方后端；自定义服务商的 API Key 只保存在本机、只发往你填写的地址。</p>
       </div>
     `;
   }
@@ -1469,7 +1570,10 @@ class AccountPage {
     if (resultEl) {
       resultEl.textContent = '正在测试…';
     }
-    const result = await testAiConnection();
+    // 当前走 Teaven 中转时，测试的是登录态与积分接口，而不是 BYOK 服务商。
+    const result = getActiveSelection().providerId === TEAVEN_CLOUD_PROVIDER_ID
+      ? await testTeavenConnection()
+      : await testAiConnection();
     if (resultEl) {
       resultEl.textContent = '';
     }

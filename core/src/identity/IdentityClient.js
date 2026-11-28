@@ -478,6 +478,19 @@ class IdentityClient {
     return data;
   }
 
+  /**
+   * 带鉴权调用业务后端 API（公开入口）。
+   *
+   * 内部委托 _apiFetch，复用同一套「Bearer 注入 + 401 刷新重试 + 响应壳解包」
+   * 逻辑；AI 中转等新增业务端点统一经此处访问，不复制鉴权代码、不裸 fetch。
+   * @param {string} path 相对 API 根的路径，如 /api/ai/chat
+   * @param {object} [options] fetch 选项（headers 会被合并，Authorization 自动注入）
+   * @returns {Promise<*>} 响应壳里的 data
+   */
+  async apiFetch(path, options = {}) {
+    return this._apiFetch(path, options);
+  }
+
   /** 查询积分概览：余额 / 累计获得 / 累计消耗 / 当日免费额度（UTC 零点刷新） */
   async getCredits() {
     return this._apiFetch('/api/credits');

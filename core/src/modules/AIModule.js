@@ -2,6 +2,8 @@ import BaseModule from './BaseModule.js';
 import eventBus from '../EventBus.js';
 import { listAiCapabilities, getAiCapability, AI_PROVIDER_IDS, listVisiblePromptPresets, getAiPromptPreset } from '../ai/AI_PROVIDERS.js';
 import { requestInstruction } from '../ai/OpenAiCompatProvider.js';
+import { requestTeavenInstruction, TEAVEN_CLOUD_PROVIDER_ID } from '../ai/TeavenCloudProvider.js';
+import { getSharedIdentity } from '../identity/IdentityClient.js';
 import { getAiConfig, getAiConfigStatus, setAiConfigField, AI_CONFIG_LIMITS, listProviders, getActiveSelection, setActiveSelection } from '../ai/AI_CONFIG.js';
 import { parseInstruction, describeActions, applyActionsToImage } from '../ai/AI_INSTRUCTION.js';
 import { FILTER_PRESETS, setFilter, applyFilterPreset } from '../utils/filters.js';
@@ -207,12 +209,13 @@ class AIModule extends BaseModule {
    * @returns {string}
    */
   getPropertyPanelHTML() {
-    // 网页版不开放自定义服务商（CORS + Key 安全），面板只给说明。
-    if (this._isWebPlatform()) {
+    // 网页版不开放自定义服务商（CORS + Key 安全），但 Teaven AI 走后端中转
+    // 没有跨域问题：网页版选中它时照常渲染提示词面板，其余情况只给说明。
+    if (this._isWebPlatform() && getActiveSelection().providerId !== TEAVEN_CLOUD_PROVIDER_ID) {
       return `
         <div class="property-section-title">AI 修图</div>
         <div class="ai-note ai-note--warn">网页版不支持配置第三方 AI 服务商。</div>
-        <div class="ai-note ai-note--muted">浏览器直连第三方接口受跨域限制，且不建议在网页里填写 API Key。请使用 uTools / ZTools 桌面客户端的 AI 编辑功能。</div>
+        <div class="ai-note ai-note--muted">浏览器直连第三方接口受跨域限制，且不建议在网页里填写 API Key。可在「头像 → AI 配置」启用 Teaven AI，或使用 uTools / ZTools 桌面客户端的 AI 编辑功能。</div>
       `;
     }
 
@@ -283,9 +286,12 @@ class AIModule extends BaseModule {
     const status = getAiConfigStatus();
     const config = getAiConfig();
     const draft = config.draft || '';
+    const isTeavenCloud = getActiveSelection().providerId === TEAVEN_CLOUD_PROVIDER_ID;
 
     const statusLine = status.ready
-      ? `<div class="ai-note ai-note--muted">服务商：${this._escapeHtml(config.model || '')}（仅发送压缩预览图，原图不上传）</div>`
+      ? isTeavenCloud
+        ? '<div class="ai-note ai-note--muted">Teaven AI · 登录使用，按次消耗积分（仅发送压缩预览图，原图不上传）</div>'
+        : `<div class="ai-note ai-note--muted">服务商：${this._escapeHtml(config.model || '')}（仅发送压缩预览图，原图不上传）</div>`
       : `
         <div class="ai-note ai-note--warn ai-note--action">
           <span>${this._escapeHtml(status.message)}</span>
@@ -465,6 +471,14 @@ class AIModule extends BaseModule {
       return;
     }
 
+    // Teaven Cloud 走后端中转，执行前先校验登录态（AI_CONFIG 不依赖 IdentityClient，
+    // 登录检查统一放在这个执行入口）。
+    const isTeavenCloud = getActiveSelection().providerId === TEAVEN_CLOUD_PROVIDER_ID;
+    if (isTeavenCloud && !getSharedIdentity().isAuthenticated()) {
+      eventBus.emit('toast:show', { message: '请先登录账号后使用 AI 修图，登录用户每天有 7 积分免费额度', type: 'error' });
+      return;
+    }
+
     // 发给模型的只是供理解画面的缩略图，不是原图
     const preview = this._createPreviewDataUrl(element);
     if (!preview) {
@@ -478,7 +492,19 @@ class AIModule extends BaseModule {
     eventBus.emit('toast:show', { message: 'AI 正在理解提示词…', type: 'info' });
 
     try {
-      const { text } = await requestInstruction({ prompt, imageDataUrl: preview });
+      // Teaven Cloud 走后端中转（登录 + 积分），BYOK 走原有直连通道，两条链路共存。
+      let text;
+      if (isTeavenCloud) {
+        const result = await requestTeavenInstruction({
+          prompt,
+          imageDataUrl: preview,
+          systemPrompt: getAiConfig().systemPrompt
+        });
+        text = result.text;
+      } else {
+        const result = await requestInstruction({ prompt, imageDataUrl: preview });
+        text = result.text;
+      }
       const instruction = parseInstruction(text);
 
       if (instruction.actions.length === 0) {
