@@ -843,7 +843,7 @@ class AccountPage {
               <span class="account-pool__icon">${this._creditIcon('daily')}</span>
               <span class="account-pool__label">每日免费额度</span>
             </div>
-            <div class="account-pool__value"><strong>${this._escapeHTML(remainingStr)}</strong><span class="account-pool__of">/ ${this._escapeHTML(totalStr)}</span></div>
+            <div class="account-pool__value"><strong>${this._escapeHTML(remainingStr)}</strong><span class="account-pool__of">/ ${this._escapeHTML(totalStr)} 积分</span></div>
             <div class="account-daily__dots">${dots}</div>
             <div class="account-pool__foot">
               <span class="account-pool__hint-icon">${this._creditIcon('clock')}</span>
@@ -867,7 +867,7 @@ class AccountPage {
       const soon = p.expiresOn && this._isExpiringSoon(p.expiresOn);
       return `
             <div class="account-pack-row">
-              <span class="account-pack-row__amount">${this._escapeHTML(p.remaining)}</span>
+              <span class="account-pack-row__amount">${this._escapeHTML(p.remaining)} 积分</span>
               <span class="account-pack-row__expiry ${soon ? 'account-pack-row__expiry--soon' : ''}">${expiry}</span>
             </div>
           `;
@@ -932,11 +932,11 @@ class AccountPage {
         <div class="account-credits__stats">
           <div class="account-credits__stat">
             <span class="account-credits__stat-label">累计获得</span>
-            <span class="account-credits__stat-value">${this._escapeHTML(earned)}</span>
+            <span class="account-credits__stat-value">${this._escapeHTML(earned)}<small class="account-credits__unit">积分</small></span>
           </div>
           <div class="account-credits__stat">
             <span class="account-credits__stat-label">累计消耗</span>
-            <span class="account-credits__stat-value">${this._escapeHTML(spent)}</span>
+            <span class="account-credits__stat-value">${this._escapeHTML(spent)}<small class="account-credits__unit">积分</small></span>
           </div>
         </div>
     `;
@@ -991,8 +991,8 @@ class AccountPage {
           <thead>
             <tr>
               <th>类型</th>
-              <th>变动</th>
-              <th>变动后余额</th>
+              <th>变动（积分）</th>
+              <th>变动后余额（积分）</th>
               <th>时间</th>
             </tr>
           </thead>

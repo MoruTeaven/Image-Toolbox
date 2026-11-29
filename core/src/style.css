@@ -4386,6 +4386,13 @@ html, body {
   font-size: 20px;
   font-weight: 700;
 }
+/* 数字后明确标注单位，避免把积分看成人民币余额 */
+.account-credits__unit {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
 .account-card__header {
   display: flex;
   align-items: center;
