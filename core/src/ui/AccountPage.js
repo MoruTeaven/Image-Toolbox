@@ -834,8 +834,8 @@ class AccountPage {
       `<span class="account-daily__dot ${i < remaining ? 'account-daily__dot--on' : ''}"></span>`
     ).join('');
     const exhausted = remaining <= 0;
-    const remainingStr = remaining.toFixed(3);
-    const totalStr = total.toFixed(3);
+    const remainingStr = remaining.toFixed(2);
+    const totalStr = total.toFixed(2);
 
     return `
           <div class="account-pool account-pool--daily ${exhausted ? 'account-pool--exhausted' : ''}">
@@ -858,7 +858,7 @@ class AccountPage {
    * 消耗按 FEFO（到期最早优先），临期批次即使当日额度没用完也会先用。
    */
   _renderBalancePool(credits) {
-    const balance = credits.balance || '0.000';
+    const balance = credits.balance || '0.00';
     const packs = Array.isArray(credits.packs) ? credits.packs : [];
     const rows = packs.map((p) => {
       const expiry = p.expiresOn
@@ -926,8 +926,8 @@ class AccountPage {
 
   /** 累计获得 / 累计消耗 */
   _renderCreditsStats(credits) {
-    const earned = credits.totalEarned || '0.000';
-    const spent = credits.totalSpent || '0.000';
+    const earned = credits.totalEarned || '0.00';
+    const spent = credits.totalSpent || '0.00';
     return `
         <div class="account-credits__stats">
           <div class="account-credits__stat">
