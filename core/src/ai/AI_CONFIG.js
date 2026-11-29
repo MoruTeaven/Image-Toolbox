@@ -119,8 +119,11 @@ export const AI_CONFIG_LIMITS = {
   temperature: { min: 0, max: 2, step: 0.1, default: 0.7 },
   maxTokens: { min: 128, max: 7777, step: 128, default: 777 },
   maxInputEdge: 4096,
-  previewMaxEdge: 777,
-  previewQuality: 0.77,
+  // 发给视觉模型的缩略图：实测 777px（~103KB base64）会让 sensenova-6.8-flash-lite
+  // 处理逼近网关 15s 上限、输出被截断；256px（~14KB）6~10s 稳定返回纯 JSON，
+  // 且模型仍能理解画面（实测能识别抽象色块并给出针对性说明）。
+  previewMaxEdge: 256,
+  previewQuality: 0.7,
   timeoutMs: 77000
 };
 
