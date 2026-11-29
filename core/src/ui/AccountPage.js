@@ -21,6 +21,8 @@ import {
   setProviderKey,
   addModel,
   removeModel,
+  getModelAlias,
+  setModelAlias,
   getActiveSelection,
   setActiveSelection
 } from '../ai/AI_CONFIG.js';
@@ -421,7 +423,7 @@ class AccountPage {
 
       // Teaven AI 启用：切到虚拟服务商，编辑器 AI 修图改走后端积分中转
       if (this._closest(e.target, '[data-ai-use-teaven]')) {
-        setActiveSelection(TEAVEN_CLOUD_PROVIDER_ID, 'default');
+        setActiveSelection(TEAVEN_CLOUD_PROVIDER_ID, 'auto');
         this._render();
         eventBus.emit('toast:show', {
           message: this._identity.isAuthenticated()
@@ -553,6 +555,21 @@ class AccountPage {
       const providerKey = target.getAttribute('data-ai-provider-key');
       if (providerKey) {
         setProviderKey(providerKey, target.value);
+        return;
+      }
+
+      // 模型别名：随输随存，但绝不整页重渲染（避免打断输入焦点）。
+      // 别名只影响展示，存进 provider.aliases，不动真实模型名。
+      const aliasField = target.getAttribute('data-ai-model-alias');
+      if (aliasField) {
+        const [providerId, modelName] = aliasField.split('|');
+        setModelAlias(providerId, modelName, target.value);
+        // 就地刷新该芯片上的别名标签，不重渲染整页
+        const chip = target.closest('.ai-model-chip');
+        const label = chip?.querySelector('.ai-model-chip__pick .ai-model-chip__alias');
+        if (label) {
+          label.textContent = target.value.trim() || modelName;
+        }
         return;
       }
 
@@ -1362,7 +1379,10 @@ class AccountPage {
     const ready = status.ready;
     const systemPrompt = config.systemPrompt || '';
     const systemPromptField = AI_CONFIG_FIELDS.systemPrompt;
-    const currentModel = config.model || '—';
+    // 展示别名（auto→自动 / 用户自定义别名），真实模型名仍用于执行
+    const currentModel = config.model
+      ? getModelAlias(selection.providerId, config.model)
+      : '—';
     const promptLength = systemPrompt.length;
 
     // 左侧当前编辑项：只看真实（非虚拟）服务商，Teaven Cloud 有自己的说明卡片，
@@ -1420,10 +1440,24 @@ class AccountPage {
     const modelChips = editing && editing.models.length
       ? editing.models.map((model) => {
         const active = editing.id === selection.providerId && model === selection.model;
+        // 别名只影响展示；真实模型名作为 title 悬浮提示，小字标注在别名下方。
+        const alias = getModelAlias(editing.id, model);
+        const hasAlias = alias !== model;
         return `
-          <span class="ai-model-chip${active ? ' ai-model-chip--active' : ''}">
-            <button type="button" class="ai-model-chip__pick"
-                    data-ai-model-select="${editing.id}|${this._escapeAttr(model)}">${this._escapeHTML(model)}</button>
+          <span class="ai-model-chip ai-model-chip--with-alias${active ? ' ai-model-chip--active' : ''}">
+            <span class="ai-model-chip__main">
+              <button type="button" class="ai-model-chip__pick"
+                      data-ai-model-select="${editing.id}|${this._escapeAttr(model)}"
+                      title="真实模型名：${this._escapeAttr(model)}">
+                <span class="ai-model-chip__alias">${this._escapeHTML(alias)}</span>
+                ${hasAlias ? `<span class="ai-model-chip__real">${this._escapeHTML(model)}</span>` : ''}
+              </button>
+              <input class="ai-model-chip__alias-input" type="text"
+                     data-ai-model-alias="${editing.id}|${this._escapeAttr(model)}"
+                     value="${this._escapeAttr(hasAlias ? alias : '')}"
+                     maxlength="33" autocomplete="off" spellcheck="false"
+                     placeholder="别名（可留空）" title="为这个模型设置显示别名，留空则显示模型名">
+            </span>
             <button type="button" class="ai-model-chip__remove"
                     data-ai-model-remove="${editing.id}|${this._escapeAttr(model)}" title="删除该模型">×</button>
           </span>

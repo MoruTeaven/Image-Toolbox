@@ -182,7 +182,9 @@ const _storageKeyOf = (fieldKey) => STORAGE_KEYS[fieldKey === 'apiKey' ? 'apiKey
 
 // ── 提供商 / 模型两级配置 ──
 //
-// 结构：提供商 { id, label, baseUrl, models: string[] }，Key 按提供商单独存本机。
+// 结构：提供商 { id, label, baseUrl, models: string[], aliases?: Record<模型名, 别名> }，
+// Key 按提供商单独存本机。aliases 是可选的展示别名映射（真实模型名 → 用户友好名），
+// 只影响 UI 显示，请求仍用真实模型名。
 // 这样用户可以一次配置多个服务商（OpenAI / DeepSeek / 自建网关…），
 // 每个服务商下挂多个模型，使用时在右侧栏选「提供商 · 模型」。
 
@@ -206,7 +208,11 @@ const _readProviders = () => {
         id: String(item.id || _generateProviderId()),
         label: String(item.label || ''),
         baseUrl: String(item.baseUrl || ''),
-        models: Array.isArray(item.models) ? item.models.map((m) => String(m)).filter(Boolean) : []
+        models: Array.isArray(item.models) ? item.models.map((m) => String(m)).filter(Boolean) : [],
+        // 别名映射：仅展示用，key=真实模型名，value=别名；老配置无此字段时为空
+        aliases: item.aliases && typeof item.aliases === 'object' && !Array.isArray(item.aliases)
+          ? Object.fromEntries(Object.entries(item.aliases).filter(([k, v]) => k && typeof v === 'string').map(([k, v]) => [String(k), String(v)]))
+          : {}
       }));
   } catch {
     console.warn('[AI_CONFIG] 提供商配置解析失败，按空配置处理');
@@ -228,9 +234,18 @@ const TEAVEN_CLOUD_PROVIDER = {
   id: 'teaven-cloud',
   label: 'Teaven AI（登录使用积分）',
   baseUrl: '',
-  models: ['default'],
+  models: ['auto'],
+  aliases: { auto: '自动' },
   virtual: true,
   hasKey: true
+};
+
+/**
+ * 模型别名权威映射的内置部分：不依赖用户存储，永远生效。
+ * - auto → 自动：Teaven AI 虚拟服务商的默认模型，由服务端自动选模型。
+ */
+const BUILTIN_MODEL_ALIASES = {
+  auto: '自动'
 };
 
 /** 已持久化的服务商 + 虚拟 Teaven Cloud（读取视图，仅供展示与选择）。 */
@@ -295,6 +310,58 @@ export function listProviders() {
  */
 export function getProvider(providerId) {
   return _allProviders().find((provider) => provider.id === providerId) || null;
+}
+
+/**
+ * 取模型的展示别名（唯一权威来源）：内置别名（auto→自动）优先，
+ * 其次用户为该服务商配置的别名，都没有时返回真实模型名。
+ *
+ * 只对展示生效——执行请求仍用真实模型名，别名的增删改不影响调用。
+ * @param {string} providerId 服务商 id
+ * @param {string} model 真实模型名
+ * @returns {string} 展示名
+ */
+export function getModelAlias(providerId, model) {
+  const name = String(model || '');
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_MODEL_ALIASES, name)) {
+    return BUILTIN_MODEL_ALIASES[name];
+  }
+  const provider = providerId ? getProvider(providerId) : null;
+  const alias = provider?.aliases?.[name];
+  return alias && String(alias).trim() ? String(alias) : name;
+}
+
+/**
+ * 给某服务商的模型设置/清除别名。传空串清除别名（恢复显示真实模型名）。
+ * 虚拟服务商（Teaven Cloud）不允许设置——它的 auto 别名是内置的。
+ * @param {string} providerId
+ * @param {string} model 真实模型名
+ * @param {string} alias 别名（空串 = 清除）
+ * @returns {boolean} 是否成功
+ */
+export function setModelAlias(providerId, model, alias) {
+  if (providerId === TEAVEN_CLOUD_PROVIDER.id) {
+    return false;
+  }
+  const name = String(model || '').trim();
+  if (!name) {
+    return false;
+  }
+  const providers = _readProviders();
+  const target = providers.find((provider) => provider.id === providerId);
+  if (!target || !target.models.includes(name)) {
+    return false;
+  }
+  const aliases = { ...(target.aliases || {}) };
+  const value = String(alias || '').trim();
+  if (value) {
+    aliases[name] = value;
+  } else {
+    delete aliases[name];
+  }
+  target.aliases = aliases;
+  _writeProviders(providers);
+  return true;
 }
 
 /**
@@ -461,7 +528,8 @@ export function getActiveSelection() {
   // 虚拟 Teaven Cloud 仅在用户显式选中时生效，不参与自动回退——
   // 否则新用户（或选中项失效的用户）会被默认切到它，违背「点击启用」的约定。
   if (selectedProviderId === TEAVEN_CLOUD_PROVIDER.id) {
-    return { providerId: TEAVEN_CLOUD_PROVIDER.id, model: 'default' };
+    // 历史上这里存的是 'default'；虚拟服务商现统一为 'auto'，读取时平滑迁移。
+    return { providerId: TEAVEN_CLOUD_PROVIDER.id, model: 'auto' };
   }
 
   if (storedProviders.length === 0) {

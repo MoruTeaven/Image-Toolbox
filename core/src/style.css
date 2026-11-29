@@ -1239,6 +1239,64 @@ html, body {
   color: var(--color-danger);
 }
 
+/* 模型别名：展示名 + 小字真实名 + 就地编辑别名的输入框 */
+.ai-model-chip--with-alias {
+  border-radius: 10px;
+  align-items: stretch;
+  flex-direction: row;
+}
+
+.ai-model-chip__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ai-model-chip__pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  text-align: left;
+  line-height: 1.3;
+}
+
+.ai-model-chip__alias {
+  font-weight: 500;
+}
+
+.ai-model-chip__real {
+  font-size: 10px;
+  color: var(--color-text-tertiary, var(--color-text-secondary));
+  opacity: 0.75;
+}
+
+.ai-model-chip--active .ai-model-chip__real {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.ai-model-chip__alias-input {
+  width: 100%;
+  padding: 2px 10px 5px;
+  border: none;
+  border-top: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.ai-model-chip--active .ai-model-chip__alias-input {
+  border-top-color: rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.ai-model-chip__alias-input::placeholder {
+  color: var(--color-text-tertiary, var(--color-text-secondary));
+  opacity: 0.6;
+}
+
 .account-about {
   max-width: 820px;
 }

@@ -4,7 +4,7 @@ import { listAiCapabilities, getAiCapability, AI_PROVIDER_IDS, listVisiblePrompt
 import { requestInstruction } from '../ai/OpenAiCompatProvider.js';
 import { requestTeavenInstruction, TEAVEN_CLOUD_PROVIDER_ID } from '../ai/TeavenCloudProvider.js';
 import { getSharedIdentity } from '../identity/IdentityClient.js';
-import { getAiConfig, getAiConfigStatus, setAiConfigField, AI_CONFIG_LIMITS, listProviders, getActiveSelection, setActiveSelection } from '../ai/AI_CONFIG.js';
+import { getAiConfig, getAiConfigStatus, setAiConfigField, AI_CONFIG_LIMITS, listProviders, getModelAlias, getActiveSelection, setActiveSelection } from '../ai/AI_CONFIG.js';
 import { parseInstruction, describeActions, applyActionsToImage } from '../ai/AI_INSTRUCTION.js';
 import { FILTER_PRESETS, setFilter, applyFilterPreset } from '../utils/filters.js';
 import { createCanvas2D } from '../ports/CanvasPort.js';
@@ -291,7 +291,7 @@ class AIModule extends BaseModule {
     const statusLine = status.ready
       ? isTeavenCloud
         ? '<div class="ai-note ai-note--muted">Teaven AI · 登录使用，按次消耗积分（仅发送压缩预览图，原图不上传）</div>'
-        : `<div class="ai-note ai-note--muted">服务商：${this._escapeHtml(config.model || '')}（仅发送压缩预览图，原图不上传）</div>`
+        : `<div class="ai-note ai-note--muted">服务商：${this._escapeHtml(getModelAlias(getActiveSelection().providerId, config.model))}（仅发送压缩预览图，原图不上传）</div>`
       : `
         <div class="ai-note ai-note--warn ai-note--action">
           <span>${this._escapeHtml(status.message)}</span>
@@ -322,10 +322,15 @@ class AIModule extends BaseModule {
         <select class="property-select" data-module-prop="${capability.id}:model">
           ${providers.map((provider) => `
             <optgroup label="${this._escapeHtml(provider.label || '未命名服务商')}">
-              ${provider.models.map((model) => `
+              ${provider.models.map((model) => {
+                // 展示别名（如 auto→自动、用户自定义别名），value 仍是真实模型名，
+                // 执行请求用的始终是真实名，别名不进入网络调用。
+                const alias = getModelAlias(provider.id, model);
+                return `
                 <option value="${provider.id}|${this._escapeHtml(model)}"
-                  ${provider.id === selection.providerId && model === selection.model ? 'selected' : ''}>${this._escapeHtml(model)}</option>
-              `).join('')}
+                  ${provider.id === selection.providerId && model === selection.model ? 'selected' : ''}>${this._escapeHtml(alias)}</option>
+              `;
+              }).join('')}
             </optgroup>
           `).join('')}
         </select>
