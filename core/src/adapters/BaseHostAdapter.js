@@ -151,6 +151,14 @@ class BaseHostAdapter {
       onExit: (callback) => this.onPluginOut(callback),
     };
 
+    // 宿主内置 AI 能力域（uTools / ZTools 免 Key 模型直连）。
+    // 由 preload 暴露的窄接口承接，页面侧不直接持有宿主 AI 对象；
+    // Web / 测试环境没有这些接口时，两个方法分别 reject / 空数组降级。
+    this.ai = {
+      chat: (options) => this.hostAiChat(options),
+      models: () => this.hostAiModels(),
+    };
+
     // 插件进入时携带的待加载图片源。preload 的 onPluginEnter 先一步写入，
     // App 通过 consume 取走（取后即清），避免首次进入与重复进入重复加载。
     this._pendingImageSource = null;
@@ -691,6 +699,53 @@ class BaseHostAdapter {
     } catch (e) {
       console.error('[BaseHostAdapter] 写入二进制文件失败:', e);
       return false;
+    }
+  }
+
+  /**
+   * 当前宿主是否提供内置 AI 能力（仅 uTools / ZTools）。
+   * Web 端没有 preload，注入的接口不存在，故返回 false。
+   * @returns {boolean}
+   */
+  get supportHostAi() {
+    const id = String(this.platform?.id || '').toLowerCase();
+    if (id !== 'utools' && id !== 'ztools') {
+      return false;
+    }
+    return typeof this._getInjected('hostAiChat') === 'function';
+  }
+
+  /**
+   * 调用宿主内置 AI（免用户配置 Key）。
+   * @param {object} options { messages: Array, model?: string }
+   * @returns {Promise<{content:string, [key:string]:*}>>}
+   */
+  hostAiChat(options) {
+    const chat = this._getInjected('hostAiChat');
+    if (typeof chat !== 'function') {
+      return Promise.reject(new Error('当前环境不支持宿主 AI 能力'));
+    }
+    try {
+      return Promise.resolve(chat(options));
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
+
+  /**
+   * 列出宿主内置 AI 的可用模型。
+   * @returns {Promise<Array<{id:string,label:string,value?:string,vision?:boolean}>>}
+   */
+  hostAiModels() {
+    const models = this._getInjected('hostAiModels');
+    if (typeof models !== 'function') {
+      return Promise.resolve([]);
+    }
+    try {
+      return Promise.resolve(models()).then((list) => (Array.isArray(list) ? list : []));
+    } catch (e) {
+      console.warn('[BaseHostAdapter] 获取宿主 AI 模型失败:', e);
+      return Promise.resolve([]);
     }
   }
 

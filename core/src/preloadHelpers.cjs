@@ -963,6 +963,9 @@ const PAGE_API_NAMES = [
   'getHostUser',
   // uTools 一键登录（只暴露这一个能力，不暴露宿主对象本身）
   'fetchUserServerTemporaryToken',
+  // 宿主内置 AI（uTools utools.ai / ZTools ztools.ai，免用户配置 Key）
+  'hostAiChat',
+  'hostAiModels',
   // 插件载荷
   'getImageSourceFromPluginPayload',
 ];
@@ -1002,6 +1005,13 @@ const initPreload = (platform) => {
 
   // 设置杂项 API
   setupMiscAPIs(platform);
+
+  // 设置宿主内置 AI 能力（uTools / ZTools）。getAiApi / extraOption 由
+  // createPlatformConfig 依据平台 opts 生成；Web / 测试场景没有则静默降级。
+  setupHostAiApi(platform, {
+    getAiApi: typeof platform.getAiApi === 'function' ? platform.getAiApi : () => null,
+    extraOption: typeof platform.getAiExtraOption === 'function' ? platform.getAiExtraOption() : {},
+  });
 
   // 最后统一把白名单内的 API 桥接到页面主世界。
   // initPlatformPreload 还会补充几个平台相关 API，桥接在那边再执行一次，
@@ -1460,6 +1470,74 @@ const setupUserAPI = (platform) => {
   };
 };
 
+/**
+ * 宿主内置 AI 能力桥接（uTools / ZTools 免 Key 模型直连）。
+ *
+ * 两个宿主的 AI 契约高度一致：
+ *   ai({ messages, model?, reasoning_effort? })            → Promise<{ content, ... }>
+ *   allAiModels()                                          → Promise<AiModel[]>
+ * 且都支持多模态 messages（content 为数组，含 image_url）。
+ *
+ * 这里只暴露两个窄接口给页面（hostAiChat / hostAiModels），绝不把宿主原始
+ * AI 对象整体交给页面。具体平台用哪个全局对象由 opts.aiApi 决定；调用方
+ * 传进来的 option 会经白名单过滤，避免页面借机注入 tools 触发 Function
+ * Calling 或塞入任意字段。
+ *
+ * @param {object} platform 平台配置（用于日志前缀）
+ * @param {object} opts
+ * @param {() => object|null} opts.getAiApi 取宿主 AI 对象（含 ai / allAiModels）
+ * @param {string[]} [opts.allowedOptionKeys] 允许透传给 ai() 的 option 键
+ * @param {object} [opts.extraOption] 每次调用固定附加的 option（如 uTools 关思考）
+ */
+const setupHostAiApi = (platform, opts) => {
+  if (typeof window === 'undefined') return;
+
+  const getAiApi = typeof opts?.getAiApi === 'function' ? opts.getAiApi : () => null;
+  // 默认只放行无害的调用参数：模型选择、思考强度、消息。tools 刻意不暴露，
+  // 防止页面侧被注入后借宿主 AI 触发本机工具调用（Function Calling）。
+  const allowedKeys = Array.isArray(opts?.allowedOptionKeys)
+    ? opts.allowedOptionKeys
+    : ['model', 'reasoning_effort', 'reasoningEffort', 'messages'];
+  const extraOption = opts?.extraOption && typeof opts.extraOption === 'object' ? opts.extraOption : {};
+
+  const sanitizeOption = (option) => {
+    const safe = { ...extraOption };
+    if (!option || typeof option !== 'object' || Array.isArray(option)) return safe;
+    for (const key of allowedKeys) {
+      if (Object.prototype.hasOwnProperty.call(option, key)) {
+        safe[key] = option[key];
+      }
+    }
+    return safe;
+  };
+
+  window.hostAiChat = (option) => {
+    const api = getAiApi();
+    if (!api || typeof api.ai !== 'function') {
+      return Promise.reject(new Error('当前宿主不支持 AI 能力'));
+    }
+    try {
+      // 宿主 ai() 返回的是 AiPromise（可 abort），本质仍是 thenable，可直接 await
+      return Promise.resolve(api.ai(sanitizeOption(option)));
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  };
+
+  window.hostAiModels = () => {
+    const api = getAiApi();
+    if (!api || typeof api.allAiModels !== 'function') {
+      return Promise.resolve([]);
+    }
+    try {
+      return Promise.resolve(api.allAiModels()).then((models) => (Array.isArray(models) ? models : []));
+    } catch (e) {
+      console.warn(`[${platform.getName()} preload] 获取 AI 模型列表失败:`, e);
+      return Promise.resolve([]);
+    }
+  };
+};
+
 const setupMiscAPIs = (platform) => {
   if (typeof window === 'undefined') return;
 
@@ -1750,7 +1828,7 @@ const readPluginVersionFromManifest = () => {
 
 /**
  * 创建平台 preload 配置（减少 preload.js 之间的重复代码）
- * @param {object} opts - { name, apiKeys, userFnName, contactUrl }
+ * @param {object} opts - { name, apiKeys, userFnName, contactUrl, aiApiKeys?, aiExtraOption? }
  * @returns {object} platform 配置对象 + getHostTools + getHostAppVersion + getHostAppInfo
  */
 const createPlatformConfig = (opts) => {
@@ -1818,6 +1896,23 @@ const createPlatformConfig = (opts) => {
       }
       return false;
     },
+    // 宿主内置 AI 对象查找：aiApiKeys 由各端传入（uTools: ['utools']，
+    // ZTools: ['ztools']），不在此处跨端兜底，避免把 ZTools 误当 uTools。
+    getAiApi: () => {
+      const keys = Array.isArray(opts.aiApiKeys) ? opts.aiApiKeys : [];
+      if (typeof window !== 'undefined') {
+        for (const key of keys) {
+          if (window[key]) return window[key];
+        }
+      }
+      if (typeof globalThis !== 'undefined') {
+        for (const key of keys) {
+          if (globalThis[key]) return globalThis[key];
+        }
+      }
+      return null;
+    },
+    getAiExtraOption: () => (opts.aiExtraOption && typeof opts.aiExtraOption === 'object' ? opts.aiExtraOption : {}),
   };
 
   return { platform, getHostTools, getHostAppVersion, getHostAppInfo };
@@ -1925,6 +2020,7 @@ module.exports = {
   setupWindowControl,
   setupFontTools,
   setupUserAPI,
+  setupHostAiApi,
   setupMiscAPIs,
   getHostTools,
   getHostPath,

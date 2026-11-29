@@ -421,7 +421,20 @@ class AccountPage {
         return;
       }
 
-      // Teaven AI 启用：切到虚拟服务商，编辑器 AI 修图改走后端积分中转
+      // 虚拟服务商启用：Teaven AI 走后端积分中转，宿主 AI 走宿主内置模型。
+      const virtualBtn = this._closest(e.target, '[data-ai-use-virtual]');
+      if (virtualBtn) {
+        const providerId = virtualBtn.getAttribute('data-ai-use-virtual');
+        const provider = listProviders().find((p) => p.id === providerId);
+        const defaultModel = provider?.models?.[0] || 'auto';
+        setActiveSelection(providerId, defaultModel);
+        this._render();
+        eventBus.emit('toast:show', {
+          message: `已启用 ${provider?.label || 'AI'}，可在编辑器中使用 AI 修图`,
+          type: 'success'
+        });
+        return;
+      }
       if (this._closest(e.target, '[data-ai-use-teaven]')) {
         setActiveSelection(TEAVEN_CLOUD_PROVIDER_ID, 'auto');
         this._render();
@@ -843,7 +856,7 @@ class AccountPage {
               <span class="account-pool__icon">${this._creditIcon('daily')}</span>
               <span class="account-pool__label">每日免费额度</span>
             </div>
-            <div class="account-pool__value"><strong>${this._escapeHTML(remainingStr)}</strong><span class="account-pool__of">/ ${this._escapeHTML(totalStr)} 积分</span></div>
+            <div class="account-pool__value"><strong>${this._escapeHTML(remainingStr)}</strong><span class="credit-inline-icon" title="积分">${this._creditIcon('coin')}</span><span class="account-pool__of">/ ${this._escapeHTML(totalStr)}<span class="credit-inline-icon" title="积分">${this._creditIcon('coin')}</span></span></div>
             <div class="account-daily__dots">${dots}</div>
             <div class="account-pool__foot">
               <span class="account-pool__hint-icon">${this._creditIcon('clock')}</span>
@@ -867,7 +880,7 @@ class AccountPage {
       const soon = p.expiresOn && this._isExpiringSoon(p.expiresOn);
       return `
             <div class="account-pack-row">
-              <span class="account-pack-row__amount">${this._escapeHTML(p.remaining)} 积分</span>
+              <span class="account-pack-row__amount">${this._escapeHTML(p.remaining)}<span class="credit-inline-icon" title="积分">${this._creditIcon('coin')}</span></span>
               <span class="account-pack-row__expiry ${soon ? 'account-pack-row__expiry--soon' : ''}">${expiry}</span>
             </div>
           `;
@@ -879,7 +892,7 @@ class AccountPage {
               <span class="account-pool__icon">${this._creditIcon('pack')}</span>
               <span class="account-pool__label">加量包</span>
             </div>
-            <div class="account-pool__value"><strong>${this._escapeHTML(balance)}</strong><span class="account-pool__of">积分</span></div>
+            <div class="account-pool__value"><strong>${this._escapeHTML(balance)}</strong><span class="account-pool__of"><span class="credit-inline-icon" title="积分">${this._creditIcon('coin')}</span></span></div>
             ${rows ? `<div class="account-pack-list">${rows}</div>` : ''}
           </div>
     `;
@@ -903,6 +916,8 @@ class AccountPage {
       image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
       cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.98A6 6 0 0 0 6.2 9.3 4 4 0 0 0 6.5 19h11z"/></svg>',
       edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 11.5-11.5z"/></svg>',
+      // 积分专用图标：硬币，放在数字后面标明「这是积分不是钱」
+      coin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5a2.6 2.6 0 0 0-2.5-1.5c-1.4 0-2.5.9-2.5 2s1.1 2 2.5 2 2.5.9 2.5 2-1.1 2-2.5 2a2.6 2.6 0 0 1-2.5-1.5M12 6.5v11"/></svg>',
     };
     return icons[name] || '';
   }
@@ -932,11 +947,11 @@ class AccountPage {
         <div class="account-credits__stats">
           <div class="account-credits__stat">
             <span class="account-credits__stat-label">累计获得</span>
-            <span class="account-credits__stat-value">${this._escapeHTML(earned)}<small class="account-credits__unit">积分</small></span>
+            <span class="account-credits__stat-value">${this._escapeHTML(earned)}<span class="credit-inline-icon" title="积分">${this._creditIcon('coin')}</span></span>
           </div>
           <div class="account-credits__stat">
             <span class="account-credits__stat-label">累计消耗</span>
-            <span class="account-credits__stat-value">${this._escapeHTML(spent)}<small class="account-credits__unit">积分</small></span>
+            <span class="account-credits__stat-value">${this._escapeHTML(spent)}<span class="credit-inline-icon" title="积分">${this._creditIcon('coin')}</span></span>
           </div>
         </div>
     `;
@@ -991,8 +1006,8 @@ class AccountPage {
           <thead>
             <tr>
               <th>类型</th>
-              <th>变动（积分）</th>
-              <th>变动后余额（积分）</th>
+              <th>变动</th>
+              <th>变动后余额</th>
               <th>时间</th>
             </tr>
           </thead>
@@ -1003,9 +1018,9 @@ class AccountPage {
                 <tr>
                   <td>${this._escapeHTML(this._creditSourceLabel(item.source))}</td>
                   <td class="account-credits__delta ${positive ? 'account-credits__delta--up' : 'account-credits__delta--down'}">
-                    ${positive ? '+' : ''}${this._escapeHTML(item.delta)}
+                    ${positive ? '+' : ''}${this._escapeHTML(item.delta)}<span class="credit-inline-icon" title="积分">${this._creditIcon('coin')}</span>
                   </td>
-                  <td>${this._escapeHTML(item.balanceAfter)}</td>
+                  <td>${this._escapeHTML(item.balanceAfter)}<span class="credit-inline-icon" title="积分">${this._creditIcon('coin')}</span></td>
                   <td class="account-credits__time">${this._escapeHTML(this._formatTime(item.createdAt))}</td>
                 </tr>
               `;
@@ -1400,15 +1415,16 @@ class AccountPage {
         const inUse = provider.id === selection.providerId;
         // 虚拟服务商只读：不显示「缺地址 / 缺 Key」，也不进编辑表单。
         if (provider.virtual) {
+          const isHostAi = provider.hostAi === true;
           return `
             <button type="button" class="ai-provider-item${inUse ? ' ai-provider-item--in-use' : ''}"
-                    data-ai-use-teaven>
+                    data-ai-use-virtual="${provider.id}">
               <span class="ai-provider-item__top">
                 <span class="ai-provider-item__dot ai-provider-item__dot--live"></span>
                 <span class="ai-provider-item__name">${this._escapeHTML(provider.label)}</span>
                 ${inUse ? `<span class="ai-provider-item__badge">${this._creditIcon('check')} 使用中</span>` : ''}
               </span>
-              <span class="ai-provider-item__meta">登录使用积分 · 无需 Key</span>
+              <span class="ai-provider-item__meta">${isHostAi ? '宿主内置模型 · 免配置' : '登录使用积分 · 无需 Key'}</span>
             </button>
           `;
         }

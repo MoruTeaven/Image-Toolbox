@@ -46,6 +46,7 @@ import { setPreferenceHost, getPreference } from '../utils/preferences.js';
 import { setClipboardHost } from '../ports/ClipboardPort.js';
 import { setFontHost } from '../ports/FontPort.js';
 import { setColorHost } from '../ports/ColorPort.js';
+import { setHostAiSupport } from '../ai/AI_CONFIG.js';
 
 const IMAGE_ACCEPT = '.ora,.psd,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,image/*,application/zip';
 const EDITOR_WINDOW_HEIGHT = 560;
@@ -125,6 +126,7 @@ class App {
       // 4. 初始化宿主适配器，并把能力域注入各端口
       this.hostAdapter = new this.HostAdapter();
       this._injectHostCapabilities(this.hostAdapter);
+      this._setupHostAi(this.hostAdapter);
 
       // 5. 初始化工具管理器（注入 host adapter）
       this.toolManager = new ToolManager(this.canvasManager, this.historyManager, {
@@ -183,6 +185,33 @@ class App {
     setClipboardHost(host);
     setFontHost(host);
     setColorHost(host);
+  }
+
+  /**
+   * 装配宿主内置 AI（uTools / ZTools 免 Key 模型直连）。
+   *
+   * 先用宿主名同步打上「支持」标记，让 AI 配置页与模型下拉能立即出现该项；
+   * 模型列表异步从宿主拉取，成功后回填并刷新面板，失败则保留 auto（走宿主
+   * 默认模型）。Web / 无宿主环境不装配，虚拟服务商不会出现。
+   */
+  _setupHostAi(host) {
+    if (!host?.supportHostAi) {
+      return;
+    }
+    const hostName = host.platform?.name || '宿主';
+    setHostAiSupport({ hostName, models: [] });
+    Promise.resolve(host.ai?.models?.())
+      .then((models) => {
+        if (Array.isArray(models) && models.length) {
+          setHostAiSupport({ hostName, models });
+          // 属性面板的宿主 AI 项可能因异步回填而变化，刷新一次；
+          // AI 配置页在用户打开时才渲染，届时自然读到最新模型列表。
+          eventBus.emit('tool:propertiesChanged');
+        }
+      })
+      .catch((err) => {
+        console.warn('[App] 获取宿主 AI 模型列表失败，沿用默认模型:', err);
+      });
   }
 
   _bindGlobalEvents() {

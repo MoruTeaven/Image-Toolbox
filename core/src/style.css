@@ -4386,12 +4386,21 @@ html, body {
   font-size: 20px;
   font-weight: 700;
 }
-/* 数字后明确标注单位，避免把积分看成人民币余额 */
-.account-credits__unit {
-  margin-left: 4px;
-  font-size: 12px;
-  font-weight: 400;
+/* 数字后跟硬币图标，明确这是积分而不是人民币 */
+.credit-inline-icon {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -0.15em;
+  width: 1em;
+  height: 1em;
+  margin-left: 3px;
   color: var(--color-text-secondary);
+  opacity: 0.8;
+}
+.credit-inline-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .account-card__header {
   display: flex;
