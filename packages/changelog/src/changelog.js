@@ -72,7 +72,6 @@ export const CHANGELOG = [
     date: '2026-12-01',
     changes: {
       added: [
-        { text: '新增 Teaven AI 修图：登录后按次消耗积分，每天有 7 积分免费额度', platforms: null },
         { text: '新增积分页面，可查看余额、每日免费额度、加量包和积分流水', platforms: null },
         { text: 'AI 修图新增内置模型，uTools / ZTools 无需配置即可使用', platforms: null },
         { text: '新增模型别名，自动模型显示为「自动」，自定义模型可设置显示名', platforms: null },
