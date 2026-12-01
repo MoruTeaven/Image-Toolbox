@@ -50,7 +50,7 @@
  * 修改此处即代表发版意图，其余引用点由构建期校验强制同步。
  * @type {string}
  */
-export const APP_VERSION = '3.0.2-dev';
+export const APP_VERSION = '3.1';
 
 /**
  * 版本记录条目结构
@@ -68,22 +68,22 @@ export const APP_VERSION = '3.0.2-dev';
  */
 export const CHANGELOG = [
   {
-    version: '3.0.2-dev',
-    date: '2026-11-29',
+    version: '3.1',
+    date: '2026-12-01',
     changes: {
       added: [
-        { text: '新增登录账号后使用 Teaven AI 修图，按次消耗积分，每天有 7 积分免费额度', platforms: null },
-        { text: '新增模型别名：自动模型显示为「自动」，自定义模型可设置易记的显示名', platforms: null },
-        { text: '开放积分页面：登录后可以查看余额、每日免费额度、加量包和积分流水', platforms: null },
-        { text: '邮箱登录改用 7 位验证码：输入邮件里的验证码即可登录，不再需要从链接里复制一长串字符', platforms: null },
+        { text: '新增 Teaven AI 修图：登录后按次消耗积分，每天有 7 积分免费额度', platforms: null },
+        { text: '新增积分页面，可查看余额、每日免费额度、加量包和积分流水', platforms: null },
+        { text: 'AI 修图新增内置模型，uTools / ZTools 无需配置即可使用', platforms: null },
+        { text: '新增模型别名，自动模型显示为「自动」，自定义模型可设置显示名', platforms: null },
         { text: '新增 Ctrl+B 打开或收起左侧工具栏', platforms: null },
-        { text: '新增按住空格拖动平移画布，放大后查看图片更方便', platforms: null },
-        { text: 'AI 修图新增宿主内置模型：uTools / ZTools 客户端无需配置即可使用', platforms: null }
+        { text: '新增按住空格拖动平移画布', platforms: null }
       ],
       fixed: [
         { text: '修复点击「复制到剪贴板」提示成功却粘贴不出图片的问题', platforms: null }
       ],
       improved: [
+        { text: '邮箱登录改用 7 位验证码，无需再从链接里复制长串字符', platforms: null },
         { text: '优化 AI 配置页布局，状态与配置更清晰', platforms: null }
       ],
       adjusted: [],
