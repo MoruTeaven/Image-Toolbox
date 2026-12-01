@@ -80,7 +80,9 @@ export const CHANGELOG = [
         { text: '新增按住空格拖动平移画布，放大后查看图片更方便', platforms: null },
         { text: 'AI 修图新增宿主内置模型：uTools / ZTools 客户端无需配置即可使用', platforms: null }
       ],
-      fixed: [],
+      fixed: [
+        { text: '修复点击「复制到剪贴板」提示成功却粘贴不出图片的问题', platforms: null }
+      ],
       improved: [
         { text: '优化 AI 配置页布局，状态与配置更清晰', platforms: null }
       ],

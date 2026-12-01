@@ -443,13 +443,25 @@ class BaseHostAdapter {
 
   /**
    * 复制图片到剪贴板
+   *
+   * 必须如实回传宿主函数的执行结果：preload 的 copyImageToClipboard 在
+   * dataURL 无效、nativeImage 解码失败或 clipboard.writeImage 抛错时返回 false。
+   * 过去这里无条件 return true，导致失败也提示「已复制到剪贴板」，用户粘贴时
+   * 才发现剪贴板里什么都没有——「提示成功但粘贴不出来」的直接来源。
    */
   copyImage(data) {
     const copyImageToClipboard = this._getInjected('copyImageToClipboard');
-    if (!copyImageToClipboard) return false;
+    if (!copyImageToClipboard) {
+      return false;
+    }
 
-    copyImageToClipboard(data);
-    return true;
+    try {
+      // 未返回布尔值的旧宿主按成功处理（保持兼容），显式 false 才是失败。
+      return Promise.resolve(copyImageToClipboard(data)).then((ok) => ok !== false);
+    } catch (e) {
+      console.warn('[BaseHostAdapter] 宿主复制图片失败:', e);
+      return false;
+    }
   }
 
   /**

@@ -128,11 +128,17 @@ class ExportModule extends BaseModule {
    */
   async exportToClipboard() {
     const dataURL = this.exportToDataURL('png', 1, { trimToImage: true });
-    if (!dataURL) return;
+    // 空画布或导出失败时 fabric 可能产出 `data:,` / 空 base64。过去这里只判
+    // falsy，空字符串 dataURL 会一路走到剪贴板并被报成「已复制」，用户粘贴时
+    // 才发现什么都没有。给出明确提示，避免假成功。
+    if (!dataURL || !/^data:image\/[^;,]+;base64,.+/i.test(dataURL)) {
+      this._notifyToast('复制失败：当前画布没有可复制的图像', 'error');
+      return;
+    }
 
     // 宿主原生剪贴板优先，Web 端由 ClipboardPort 自动降级到 ClipboardItem API
     const ok = await writeImageToClipboard(dataURL);
-    this._notifyToast(ok ? '已复制到剪贴板' : '复制失败', ok ? 'success' : 'error');
+    this._notifyToast(ok ? '已复制到剪贴板' : '复制失败：剪贴板不可用或写入被拒绝', ok ? 'success' : 'error');
   }
 
   /**

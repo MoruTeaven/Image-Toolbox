@@ -135,13 +135,20 @@ class WebHostAdapter extends BaseHostAdapter {
    * 复制图片到剪贴板 — 使用 navigator.clipboard API
    */
   async copyImage(data) {
-    if (!data) return false;
+    if (!data || typeof data !== 'string') {
+      return false;
+    }
 
     try {
       const response = await fetch(data);
       const blob = await response.blob();
+      // 只接受有实际内容的图片 blob：`data:,` / 空 base64 会产出 text/plain
+      // 空 blob，写进剪贴板不报错但粘贴不出图片，属于「假成功」。
+      if (!blob || !blob.type?.startsWith('image/') || blob.size === 0) {
+        return false;
+      }
       await navigator.clipboard.write([
-        new ClipboardItem({ [blob.type]: blob }),
+        new ClipboardItem({ [blob.type]: blob })
       ]);
       return true;
     } catch (e) {
