@@ -546,9 +546,9 @@ class AccountPage {
       if (aliasField) {
         const [providerId, modelName] = aliasField.split('|');
         setModelAlias(providerId, modelName, target.value);
-        // 就地刷新该芯片上的别名标签，不重渲染整页
-        const chip = target.closest('.ai-model-chip');
-        const label = chip?.querySelector('.ai-model-chip__pick .ai-model-chip__alias');
+        // 就地刷新该行的别名标签，不重渲染整页
+        const row = target.closest('.ai-model-row');
+        const label = row?.querySelector('.ai-model-row__pick .ai-model-row__alias');
         if (label) {
           label.textContent = target.value.trim() || modelName;
         }
@@ -1346,35 +1346,40 @@ class AccountPage {
         const alias = getModelAlias(editing.id, model);
         const hasAlias = alias !== model;
         return `
-          <span class="ai-model-chip ai-model-chip--with-alias${active ? ' ai-model-chip--active' : ''}">
-            <span class="ai-model-chip__main">
-              <button type="button" class="ai-model-chip__pick"
-                      data-ai-model-select="${editing.id}|${this._escapeAttr(model)}"
-                      title="真实模型名：${this._escapeAttr(model)}">
-                <span class="ai-model-chip__alias">${this._escapeHTML(alias)}</span>
-                ${hasAlias ? `<span class="ai-model-chip__real">${this._escapeHTML(model)}</span>` : ''}
-              </button>
-              <input class="ai-model-chip__alias-input" type="text"
-                     data-ai-model-alias="${editing.id}|${this._escapeAttr(model)}"
-                     value="${this._escapeAttr(hasAlias ? alias : '')}"
-                     maxlength="33" autocomplete="off" spellcheck="false"
-                     placeholder="别名（可留空）" title="为这个模型设置显示别名，留空则显示模型名">
-            </span>
-            <button type="button" class="ai-model-chip__remove"
-                    data-ai-model-remove="${editing.id}|${this._escapeAttr(model)}" title="删除该模型">×</button>
-          </span>
+          <div class="ai-model-row${active ? ' ai-model-row--active' : ''}">
+            <button type="button" class="ai-model-row__pick"
+                    data-ai-model-select="${editing.id}|${this._escapeAttr(model)}"
+                    title="点选即切换到这个模型">
+              <span class="ai-model-row__dot"></span>
+              <span class="ai-model-row__text">
+                <span class="ai-model-row__alias">${this._escapeHTML(hasAlias ? alias : model)}</span>
+                ${hasAlias ? `<span class="ai-model-row__real">${this._escapeHTML(model)}</span>` : ''}
+              </span>
+            </button>
+            <input class="ai-model-row__alias-input" type="text"
+                   data-ai-model-alias="${editing.id}|${this._escapeAttr(model)}"
+                   value="${this._escapeAttr(hasAlias ? alias : '')}"
+                   maxlength="33" autocomplete="off" spellcheck="false"
+                   placeholder="别名（可留空）" title="为这个模型设置显示别名，留空则显示模型名">
+            <button type="button" class="ai-model-row__remove"
+                    data-ai-model-remove="${editing.id}|${this._escapeAttr(model)}" title="删除该模型" aria-label="删除该模型">×</button>
+          </div>
         `;
       }).join('')
-      : '<span class="ai-config-hint">还没有模型，在下面输入模型名添加</span>';
+      : '<div class="ai-model-empty">还没有模型，在下面输入模型名添加</div>';
 
     const detail = editing
       ? `
         <div class="ai-config-detail">
           <div class="ai-config-detail__head">
+            <span class="ai-config-detail__badge">${this._creditIcon('chip')}</span>
             <input class="account-page__ai-input ai-config-detail__name" type="text"
                    value="${this._escapeAttr(editing.label)}" data-ai-provider-field="${editing.id}:label"
                    maxlength="77" autocomplete="off" placeholder="提供商名称">
-            <button class="account-page__btn" type="button" data-ai-provider-remove="${editing.id}">删除提供商</button>
+            <button class="ai-config-detail__remove" type="button" data-ai-provider-remove="${editing.id}"
+                    title="删除该提供商" aria-label="删除该提供商">
+              ${this._creditIcon('trash')}
+            </button>
           </div>
 
           <label class="ai-config-field">
@@ -1399,7 +1404,7 @@ class AccountPage {
               <span class="ai-config-field__label">模型</span>
               <span class="ai-config-hint">点选即切换，× 删除</span>
             </div>
-            <div class="ai-model-row">${modelChips}</div>
+            <div class="ai-model-list">${modelChips}</div>
             <div class="ai-config-add-model">
               <input class="account-page__ai-input" type="text" data-ai-model-input="${editing.id}"
                      maxlength="77" autocomplete="off" spellcheck="false" placeholder="模型名，如 gpt-4o-mini">
