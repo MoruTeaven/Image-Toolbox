@@ -216,7 +216,7 @@ class AIModule extends BaseModule {
       return `
         <div class="property-section-title">AI 修图</div>
         <div class="ai-note ai-note--warn">网页版不支持配置第三方 AI 服务商。</div>
-        <div class="ai-note ai-note--muted">浏览器直连第三方接口受跨域限制，且不建议在网页里填写 API Key。可在「头像 → AI 配置」启用 Teaven AI，或使用 uTools / ZTools 桌面客户端的 AI 编辑功能。</div>
+        <div class="ai-note ai-note--muted">浏览器直连第三方接口受跨域限制，且不建议在网页里填写 API Key。请使用 uTools / ZTools 桌面客户端的 AI 编辑功能。</div>
       `;
     }
 
