@@ -10,3 +10,8 @@
 USER_AGREEMENT.md text eol=lf
 UNIFIED_ACCOUNT_AGREEMENT.md text eol=lf
 AGREEMENT_TRACKING_PLAN.md text eol=lf
+
+# 内置协议资源由 generate-agreement-asset.mjs 生成，其 --check 门禁对字节逐字节比较，
+# 哈希口径必须与协议原文一致（纯 LF）。若不锁定，Windows 检出成 CRLF 会让门禁误报
+# 「资源与原文不自洽」，且上报哈希漂移。同协议原文一起锁 LF。
+core/src/identity/generated/imageToolboxAgreement.js text eol=lf
