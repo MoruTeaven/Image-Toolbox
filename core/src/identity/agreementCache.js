@@ -39,7 +39,9 @@ export const AGREEMENT_CACHE_KEYS = {
   /** 统一账号协议文本缓存 */
   unifiedText: (version) => `unified_agreement_text_${version}`,
   /** 待补偿上报队列 */
-  pending: 'agreement_pending_acceptances'
+  pending: 'agreement_pending_acceptances',
+  /** 图箱协议热更新覆盖：{ version, contentHash, text }（运行时可写，构建期生成模块只读） */
+  imageToolboxOverlay: 'image_toolbox_agreement_overlay'
 };
 
 /**
@@ -245,6 +247,40 @@ export function removePendingAcceptance(entry) {
   writePendingAcceptances(list);
 }
 
+/**
+ * 读图箱协议热更新覆盖（运行时本地缓存）。
+ * @returns {{version:string, contentHash:string, text:string}|null}
+ */
+export function readImageToolboxOverlay() {
+  const raw = readCache(AGREEMENT_CACHE_KEYS.imageToolboxOverlay);
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.version === 'string' && typeof parsed.text === 'string') {
+      return { version: parsed.version, contentHash: parsed.contentHash || null, text: parsed.text };
+    }
+  } catch {}
+  return null;
+}
+
+/**
+ * 写图箱协议热更新覆盖（校验通过后由 AgreementHotUpdater 调用）。
+ * @param {{version:string, contentHash:string, text:string}} data
+ * @returns {boolean}
+ */
+export function writeImageToolboxOverlay(data) {
+  if (!data?.version || typeof data.text !== 'string') {
+    return false;
+  }
+  return writeCache(AGREEMENT_CACHE_KEYS.imageToolboxOverlay, JSON.stringify({
+    version: data.version,
+    contentHash: data.contentHash || null,
+    text: data.text
+  }));
+}
+
 export default {
   AGREEMENT_CACHE_KEYS,
   readCache,
@@ -259,5 +295,7 @@ export default {
   readPendingAcceptances,
   writePendingAcceptances,
   enqueuePendingAcceptance,
-  removePendingAcceptance
+  removePendingAcceptance,
+  readImageToolboxOverlay,
+  writeImageToolboxOverlay
 };

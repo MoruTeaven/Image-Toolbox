@@ -43,8 +43,10 @@ import EditorShell from './EditorShell.js';
 
 import { getSharedIdentity } from '../identity/IdentityClient.js';
 import UnifiedAgreementClient from '../identity/UnifiedAgreementClient.js';
+import AgreementHotUpdater from '../identity/AgreementHotUpdater.js';
 import AgreementService from '../identity/AgreementService.js';
 import { AGREEMENT_TYPES } from '../identity/AgreementGate.js';
+import { clearQueryCache } from '../cache/queryClient.js';
 
 import { createBrowserDomPort, setDomPort } from '../ports/DomPort.js';
 import { setPreferenceHost, getPreference } from '../utils/preferences.js';
@@ -143,9 +145,11 @@ class App {
       //      IdentityClient 只创建一份：AccountPage / Toolbar / AgreementService
       //      共享同一实例，登录态（token、已同意记录）才不会出现两套真相。
       this.identityClient = getSharedIdentity();
+      this.agreementHotUpdater = new AgreementHotUpdater({ identityClient: this.identityClient });
       this.agreementService = new AgreementService({
         identityClient: this.identityClient,
         unifiedClient: new UnifiedAgreementClient({ identityClient: this.identityClient }),
+        hotUpdater: this.agreementHotUpdater,
         host: this.hostAdapter
       });
       this._agreementState = null;
@@ -387,9 +391,11 @@ class App {
     });
   }
 
-  /** 退出登录：复位协议确认状态并关掉还开着的授权弹窗。 */
+  /** 退出登录：复位协议确认状态、清空 Query 缓存并关掉还开着的授权弹窗。 */
   _resetAgreementGate() {
     this._agreementState = null;
+    // 账号切换/登出必须清 Query 缓存，防止跨账号数据串味
+    clearQueryCache().catch(() => {});
     this.shell.closeAgreementModal();
     eventBus.emit('agreement:stateChanged', { released: false, onlineBlocked: false, offline: false });
   }
@@ -400,6 +406,7 @@ class App {
       await this.identityClient?.logout?.();
     } catch {}
     this._agreementState = null;
+    clearQueryCache().catch(() => {});
     eventBus.emit('account:profileChanged', null);
     eventBus.emit('agreement:stateChanged', { released: false, onlineBlocked: false, offline: false });
     eventBus.emit('toast:show', {

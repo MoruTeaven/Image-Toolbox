@@ -568,7 +568,22 @@ class IdentityClient {
   // 统一账号协议走 Identity，由 UnifiedAgreementClient 负责，两边互不干扰。
 
   /**
-   * 查询当前生效的协议版本（图箱协议）。
+   * 查询当前生效的协议版本（轻量接口：只版本 + 哈希，无全文）。
+   * 热更新启动时用它做版本比对：本地一致则零全文流量。
+   * @param {string} [type]
+   * @returns {Promise<{agreementVersion:string|null, contentHash:string|null}>}
+   */
+  async fetchAgreementVersion(type = 'image_toolbox_agreement') {
+    const data = await this._apiFetch(`/api/agreements/version?type=${encodeURIComponent(type)}`);
+    const source = data && typeof data === 'object' ? data : {};
+    return {
+      agreementVersion: source.agreementVersion || source.version || null,
+      contentHash: source.contentHash || null
+    };
+  }
+
+  /**
+   * 查询当前生效的协议版本（图箱协议，含全文）。
    * @param {string} [type]
    * @returns {Promise<{agreementType:string, agreementVersion:string|null, contentHash:string|null, publishedAt:string|null, viewUrl:string|null, content:string|null}>}
    */

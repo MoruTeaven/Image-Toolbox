@@ -72,6 +72,7 @@ class AgreementService {
     this._identity = options.identityClient || null;
     this._unified = options.unifiedClient || null;
     this._host = options.host || null;
+    this._hotUpdater = options.hotUpdater || null;
     this._state = null;
     this._checking = null;
   }
@@ -101,15 +102,18 @@ class AgreementService {
    * @returns {{imageToolbox: object, unified: object|null}}
    */
   _buildLocal() {
-    const imageText = IMAGE_TOOLBOX_AGREEMENT.text;
+    // 热更新覆盖优先：generated 模块是构建期产物、运行时只读，
+    // 在线拉到新版本后写进 agreementCache 的运行时覆盖键。
+    const localImage = this._hotUpdater?.getLocalAgreement?.() || null;
+    const imageText = localImage?.text || IMAGE_TOOLBOX_AGREEMENT.text;
     const imageToolbox = {
-      version: IMAGE_TOOLBOX_AGREEMENT.version,
+      version: localImage?.version || IMAGE_TOOLBOX_AGREEMENT.version,
       // 归一化（LF）口径：与服务端登记值同一口径
-      contentHash: IMAGE_TOOLBOX_AGREEMENT.contentHash,
+      contentHash: localImage?.contentHash || IMAGE_TOOLBOX_AGREEMENT.contentHash,
       // 检出原文口径（CRLF）：识别「只是行尾不同」的等价情形
       rawContentHash: sha256Hex(imageText.replace(/\n/g, '\r\n')),
       text: imageText,
-      textSource: 'builtin'
+      textSource: localImage?.textSource || 'builtin'
     };
 
     let unified = null;
@@ -142,6 +146,16 @@ class AgreementService {
     }
 
     this._checking = (async () => {
+      // 先跑热更新探测：版本一致零全文；不一致才拉全文 + 哈希校验后覆盖本地。
+      // 探测失败（离线 / 校验失败）不阻断，继续用本地那份做判定。
+      let hotResult = null;
+      if (this._hotUpdater) {
+        hotResult = await this._hotUpdater.start();
+        if (hotResult?.error) {
+          console.warn('[AgreementService] 协议热更新失败，沿用本地版本:', hotResult.error?.code || hotResult.error);
+        }
+      }
+
       const local = this._buildLocal();
 
       const [latestImage, mineImage, latestUnified, mineUnified] = await Promise.all([
@@ -169,7 +183,13 @@ class AgreementService {
       ];
 
       const summary = evaluateAgreements(items);
-      this._state = Object.assign(summary, { items, checkedAt: Date.now() });
+      this._state = Object.assign(summary, {
+        items,
+        checkedAt: Date.now(),
+        // 热更新结果供 UI / 排障使用；版本比用户已同意的更新时 items 会给出 need-accept
+        hotUpdated: !!hotResult?.updated,
+        hotUpdateError: hotResult?.error || null
+      });
 
       // 恢复联网后补偿上报（幂等，失败不打扰用户）
       if (summary.released || !summary.offline) {
