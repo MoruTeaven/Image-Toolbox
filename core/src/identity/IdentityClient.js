@@ -483,7 +483,9 @@ class IdentityClient {
     const url = new URL(path, this._apiBaseUrl + '/');
     const send = (token) => {
       const headers = { ...(options.headers || {}) };
-      if (token) headers.Authorization = `Bearer ${token}`;
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
       return fetch(url.toString(), { ...options, headers });
     };
 
@@ -556,7 +558,9 @@ class IdentityClient {
   /** 积分流水（keyset 分页） */
   async getCreditTransactions(cursor = null, limit = 20) {
     const params = new URLSearchParams({ limit: String(limit) });
-    if (cursor) params.set('cursor', cursor);
+    if (cursor) {
+      params.set('cursor', cursor);
+    }
     return this._apiFetch(`/api/credits/transactions?${params.toString()}`);
   }
 

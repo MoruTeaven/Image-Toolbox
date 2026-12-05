@@ -736,8 +736,12 @@ async function assertHotUpdateContract() {
   function makeIdentity(versionPayload, contentPayload) {
     let latestCalls = 0;
     return {
-      get latestCalls() { return latestCalls; },
-      async fetchAgreementVersion() { return versionPayload; },
+      get latestCalls() {
+        return latestCalls;
+      },
+      async fetchAgreementVersion() {
+        return versionPayload;
+      },
       async fetchLatestAgreement() {
         latestCalls += 1;
         if (contentPayload === undefined) {
@@ -788,8 +792,12 @@ async function assertHotUpdateContract() {
   resetQueryClient();
   removeCache(AGREEMENT_CACHE_KEYS.imageToolboxOverlay);
   identity = {
-    async fetchAgreementVersion() { throw new Error('offline'); },
-    async fetchLatestAgreement() { throw new Error('不应拉全文'); }
+    async fetchAgreementVersion() {
+      throw new Error('offline');
+    },
+    async fetchLatestAgreement() {
+      throw new Error('不应拉全文');
+    }
   };
   result = await new AgreementHotUpdater({ identityClient: identity }).start();
   check('离线 → 用本地版本且不拉全文', result.updated === false && result.local?.textSource === 'builtin',
@@ -947,8 +955,8 @@ const MUTATIONS = [
   {
     name: 'M7 协议热更新哈希校验失败仍覆盖本地',
     file: 'core/src/identity/AgreementHotUpdater.js',
-    from: "code: HOT_UPDATE_ERROR.HASH_MISMATCH,",
-    to: "code: 'BYPASS',"
+    from: 'code: HOT_UPDATE_ERROR.HASH_MISMATCH,',
+    to: 'code: \'BYPASS\','
   },
   {
     name: 'M8 协议热更新 queryKey 漂移',
