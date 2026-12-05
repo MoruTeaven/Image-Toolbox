@@ -75,10 +75,17 @@ export function invalidateAgreementQueries() {
 
 /**
  * 清空全部缓存（账号登出/切换时调用，防止跨账号数据串味）。
+ *
+ * 注意：TanStack Query v5 的 `QueryClient.clear()` 是**同步**方法、返回 undefined，
+ * 调用方若写 `clearQueryCache().catch(...)` 会抛
+ * "Cannot read properties of undefined (reading 'catch')"。这里显式包一层 Promise，
+ * 让本函数契约（@returns Promise）与实际返回值一致，调用方可以安全 `.catch()`。
  * @returns {Promise<void>}
  */
 export function clearQueryCache() {
-  return getQueryClient().clear();
+  return Promise.resolve().then(() => {
+    getQueryClient().clear();
+  });
 }
 
 export default getQueryClient;
