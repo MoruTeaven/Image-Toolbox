@@ -50,7 +50,7 @@
  * 修改此处即代表发版意图，其余引用点由构建期校验强制同步。
  * @type {string}
  */
-export const APP_VERSION = '3.1';
+export const APP_VERSION = '3.1.1-dev';
 
 /**
  * 版本记录条目结构
@@ -67,6 +67,20 @@ export const APP_VERSION = '3.1';
  * @type {ChangelogRecord[]}
  */
 export const CHANGELOG = [
+  {
+    version: '3.1.1-dev',
+    date: '2026-12-05',
+    changes: {
+      added: [
+        { text: '新增用户协议确认功能，登录时可查看并确认协议', platforms: null },
+        { text: '协议支持在线更新，无需重装插件', platforms: null }
+      ],
+      fixed: [],
+      improved: [],
+      adjusted: [],
+      removed: []
+    }
+  },
   {
     version: '3.1',
     date: '2026-12-01',
