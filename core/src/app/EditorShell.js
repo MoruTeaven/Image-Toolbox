@@ -544,6 +544,8 @@ class EditorShell {
    *   [{ type, title, version, text, viewUrl, status, textStale, textMismatch }]
    * @param {string} [options.notice] 顶部提示文案
    * @param {(url:string)=>void} [options.openUrl] 打开外链（宿主优先）
+   * @param {boolean} [options.readOnly] 只读查看模式：隐藏决策按钮、只留「关闭」，
+   *   用于用户在登录页主动点击协议链接阅读全文（不产生同意/暂不/拒绝动作）。
    * @returns {{nextAction: () => Promise<string>, update: Function, setBusy: Function, setError: Function, close: Function}}
    *   动作取值：'accepted' | 'deferred' | 'declined' | 'closed'
    */
@@ -585,20 +587,29 @@ class EditorShell {
         <div class="agreement-modal__body"></div>
         <p class="agreement-modal__error" hidden></p>
         <div class="agreement-modal__footer">
-          <button type="button" class="agreement-modal__btn agreement-modal__btn--ghost" data-role="decline">不同意，退出登录</button>
-          <button type="button" class="agreement-modal__btn" data-role="defer">暂不，仅使用本地功能</button>
-          <button type="button" class="agreement-modal__btn agreement-modal__btn--primary" data-role="accept" disabled>同意并继续</button>
+          ${options.readOnly ? `
+            <button type="button" class="agreement-modal__btn agreement-modal__btn--primary" data-role="close">关闭</button>
+          ` : `
+            <button type="button" class="agreement-modal__btn agreement-modal__btn--ghost" data-role="decline">不同意，退出登录</button>
+            <button type="button" class="agreement-modal__btn" data-role="defer">暂不，仅使用本地功能</button>
+            <button type="button" class="agreement-modal__btn agreement-modal__btn--primary" data-role="accept" disabled>同意并继续</button>
+          `}
         </div>
       </div>`;
+    if (options.readOnly) {
+      modal.classList?.add?.('agreement-modal--readonly');
+    }
 
+    const readOnly = !!options.readOnly;
     const bodyEl = modal.querySelector?.('.agreement-modal__body');
     const noticeEl = modal.querySelector?.('.agreement-modal__notice');
     const errorEl = modal.querySelector?.('.agreement-modal__error');
     const acceptBtn = modal.querySelector?.('[data-role="accept"]');
     const deferBtn = modal.querySelector?.('[data-role="defer"]');
     const declineBtn = modal.querySelector?.('[data-role="decline"]');
+    const closeBtn = modal.querySelector?.('[data-role="close"]');
 
-    if (!bodyEl || !acceptBtn || !deferBtn || !declineBtn) {
+    if (!bodyEl) {
       const noop = () => {};
       return {
         nextAction: () => Promise.resolve('deferred'),
@@ -638,10 +649,12 @@ class EditorShell {
     };
 
     const syncButtons = () => {
-      acceptBtn.disabled = state.busy || !allChecked();
-      deferBtn.disabled = state.busy;
-      declineBtn.disabled = state.busy;
-      acceptBtn.textContent = state.busy ? '正在确认…' : '同意并继续';
+      if (acceptBtn) {
+        acceptBtn.disabled = state.busy || !allChecked();
+        acceptBtn.textContent = state.busy ? '正在确认…' : '同意并继续';
+      }
+      if (deferBtn) deferBtn.disabled = state.busy;
+      if (declineBtn) declineBtn.disabled = state.busy;
       state.inputs.forEach((input) => {
         input.disabled = state.busy;
       });
@@ -740,7 +753,7 @@ class EditorShell {
           section.appendChild(warn);
         }
 
-        if (item.status !== 'ok') {
+        if (item.status !== 'ok' && !readOnly) {
           const label = port.createElement?.('label');
           label.className = 'agreement-modal__check';
 
@@ -806,38 +819,57 @@ class EditorShell {
       syncButtons();
     };
 
-    port.onElement?.(deferBtn, 'click', () => {
-      if (state.busy) {
-        return;
-      }
-      emit('deferred');
-      close();
-    });
+    // 只读查看模式：只有「关闭」按钮，Esc/遮罩都只关闭，不产生任何决策动作。
+    if (readOnly) {
+      port.onElement?.(closeBtn, 'click', () => {
+        emit('closed');
+        close();
+      });
+      port.onElement?.(modal.querySelector?.('.agreement-modal__backdrop'), 'click', () => {
+        emit('closed');
+        close();
+      });
+      port.onDocument?.('keydown', (event) => {
+        if (event?.key !== 'Escape' || state.closed) {
+          return;
+        }
+        emit('closed');
+        close();
+      });
+    } else {
+      port.onElement?.(deferBtn, 'click', () => {
+        if (state.busy) {
+          return;
+        }
+        emit('deferred');
+        close();
+      });
 
-    port.onElement?.(declineBtn, 'click', () => {
-      if (state.busy) {
-        return;
-      }
-      emit('declined');
-      close();
-    });
+      port.onElement?.(declineBtn, 'click', () => {
+        if (state.busy) {
+          return;
+        }
+        emit('declined');
+        close();
+      });
 
-    port.onElement?.(acceptBtn, 'click', () => {
-      if (state.busy || !allChecked()) {
-        return;
-      }
-      // 不在这里关闭：上报由 App 负责，失败时要停留在弹窗里让用户重试
-      emit('accepted');
-    });
+      port.onElement?.(acceptBtn, 'click', () => {
+        if (state.busy || !allChecked()) {
+          return;
+        }
+        // 不在这里关闭：上报由 App 负责，失败时要停留在弹窗里让用户重试
+        emit('accepted');
+      });
 
-    // Esc = 暂不。任何情况下都不让用户被弹窗锁死。
-    port.onDocument?.('keydown', (event) => {
-      if (event?.key !== 'Escape' || state.busy || state.closed) {
-        return;
-      }
-      emit('deferred');
-      close();
-    });
+      // Esc = 暂不。任何情况下都不让用户被弹窗锁死。
+      port.onDocument?.('keydown', (event) => {
+        if (event?.key !== 'Escape' || state.busy || state.closed) {
+          return;
+        }
+        emit('deferred');
+        close();
+      });
+    }
 
     setNotice(options.notice || '');
     renderItems();

@@ -152,6 +152,9 @@ class AccountPage {
     this._nicknameEditing = false;
     this._magicLinkEmail = '';
     this._magicLinkSending = false;
+    // 登录页协议勾选：默认未勾，必须勾选才能登录（前端限制；后端暂不校验）。
+    // 勾选状态在一次登录弹窗会话内记忆（重新渲染验证码步骤时不丢失）。
+    this._loginAgreementChecked = false;
     // AI 配置页当前正在编辑的提供商（master-detail 左侧选中项）
     this._aiProviderId = null;
 
@@ -2168,6 +2171,10 @@ class AccountPage {
               ${this._magicLinkSending ? '发送中…' : '发送登录链接'}
             </button>
           `}
+          <label class="login-modal__agreement" for="login-agreement-check">
+            <input type="checkbox" id="login-agreement-check" class="login-modal__agreement-check" ${this._loginAgreementChecked ? 'checked' : ''}>
+            <span>我已阅读并同意 <a href="#" class="login-modal__agreement-link" data-modal-action="view-agreement" data-agreement="image_toolbox">《图片工具箱用户服务协议》</a> 与 <a href="#" class="login-modal__agreement-link" data-modal-action="view-agreement" data-agreement="unified">《统一账号服务协议》</a></span>
+          </label>
           <p class="login-modal__hint">首次登录将自动注册账号</p>
         </div>
       </div>
@@ -2182,7 +2189,15 @@ class AccountPage {
         this._closeLoginModal();
         return;
       }
+      if (modalAction === 'view-agreement') {
+        // 用户主动点击协议链接才展示全文弹窗；未点击不展示。
+        e.preventDefault?.();
+        const type = e.target.closest('[data-agreement]')?.getAttribute('data-agreement') || 'image_toolbox';
+        eventBus.emit('agreement:viewRequested', { type });
+        return;
+      }
       if (modalAction === 'utools-login') {
+        if (!this._checkLoginAgreement()) return;
         this._handleUToolsLogin();
         return;
       }
@@ -2194,6 +2209,7 @@ class AccountPage {
         return;
       }
       if (modalAction === 'verify-magic-link') {
+        if (!this._checkLoginAgreement()) return;
         const tokenInput = document.getElementById('login-token-input');
         if (tokenInput) {
           this._handleVerifyMagicLink(tokenInput.value);
@@ -2201,6 +2217,33 @@ class AccountPage {
         return;
       }
     };
+    // 勾选框状态记忆：重渲染验证码步骤时不丢失用户的勾选。
+    const agreementCheck = modal.querySelector?.('#login-agreement-check');
+    if (agreementCheck) {
+      agreementCheck.addEventListener('change', () => {
+        this._loginAgreementChecked = !!agreementCheck.checked;
+      });
+    }
+  }
+
+  /**
+   * 登录前的前端协议校验：未勾选则拦截并提示，不发起登录请求。
+   * 后端暂不校验，等所有用户更新后再在后端加限制。
+   * @returns {boolean} 是否已勾选
+   */
+  _checkLoginAgreement() {
+    const check = document.getElementById('login-agreement-check');
+    const agreed = check ? !!check.checked : this._loginAgreementChecked;
+    if (!agreed) {
+      eventBus.emit('toast:show', {
+        message: '请先阅读并勾选同意《图片工具箱用户服务协议》与《统一账号服务协议》',
+        type: 'error'
+      });
+      check?.focus?.();
+      return false;
+    }
+    this._loginAgreementChecked = true;
+    return true;
   }
 
   _closeLoginModal() {
@@ -2253,6 +2296,7 @@ class AccountPage {
       this._closeLoginModal();
       this._magicLinkSending = false;
       this._magicLinkEmail = '';
+      this._loginAgreementChecked = false;
       eventBus.emit('toast:show', { message: '登录成功', type: 'success' });
       // 登录成功即触发协议确认（在线服务放行前必须先确认协议）
       eventBus.emit('account:loginSuccess');
@@ -2273,6 +2317,7 @@ class AccountPage {
       // 新版 SDK 不再需要 deviceId
       await this._identity.loginWithUTools(accessToken);
       this._closeLoginModal();
+      this._loginAgreementChecked = false;
       eventBus.emit('toast:show', { message: '登录成功', type: 'success' });
       eventBus.emit('account:loginSuccess');
       await this._loadProfile();

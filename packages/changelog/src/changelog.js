@@ -72,7 +72,7 @@ export const CHANGELOG = [
     date: '2026-12-05',
     changes: {
       added: [
-        { text: '新增用户协议确认功能，登录时可查看并确认协议', platforms: null },
+        { text: '新增用户协议确认：登录时需勾选同意协议，点击协议名称可查看全文', platforms: null },
         { text: '协议支持在线更新，无需重装插件', platforms: null }
       ],
       fixed: [],

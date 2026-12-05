@@ -851,6 +851,18 @@ function assertSourceStructure() {
     && app.includes('getSharedIdentity()'));
   check('App: 广播 agreement:stateChanged', app.includes("'agreement:stateChanged'"));
 
+  // E2b. 登录页勾选 + 主动查看（不再登录后自动弹授权弹窗）
+  check('登录页: 协议勾选框存在', accountPage.includes('id="login-agreement-check"'));
+  check('登录页: 未勾选拦截登录', accountPage.includes('_checkLoginAgreement()'));
+  check('登录页: 协议链接点击主动查看', accountPage.includes("data-modal-action=\"view-agreement\""));
+  check('登录页: 勾选状态默认未勾', accountPage.includes('this._loginAgreementChecked = false'));
+  check('App: 订阅协议查看请求', app.includes("'agreement:viewRequested'"));
+  check('App: 只读查看弹窗（readOnly）', app.includes('readOnly: true'));
+  check('App: 登录后不再自动弹授权弹窗（_runAgreementGate 不调 _openAgreementFlow）',
+    !/await this\._openAgreementFlow\(report\)/.test(app));
+  check('EditorShell: 只读模式隐藏决策按钮', shell.includes('options.readOnly'));
+  check('EditorShell: 只读模式勾选框不渲染', shell.includes('item.status !== \'ok\' && !readOnly'));
+
   // E3. IdentityClient 契约（图箱协议）
   check('IdentityClient: latest 接口路径', identityClientSrc.includes('/api/agreements/latest?type='));
   check('IdentityClient: mine 接口路径', identityClientSrc.includes('/api/me/agreements?type='));

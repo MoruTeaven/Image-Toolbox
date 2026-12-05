@@ -46,6 +46,7 @@ import UnifiedAgreementClient from '../identity/UnifiedAgreementClient.js';
 import AgreementHotUpdater from '../identity/AgreementHotUpdater.js';
 import AgreementService from '../identity/AgreementService.js';
 import { AGREEMENT_TYPES } from '../identity/AgreementGate.js';
+import { IMAGE_TOOLBOX_AGREEMENT } from '../identity/generated/imageToolboxAgreement.js';
 import { clearQueryCache } from '../cache/queryClient.js';
 
 import { createBrowserDomPort, setDomPort } from '../ports/DomPort.js';
@@ -237,10 +238,12 @@ class App {
     try {
       const report = await this.agreementService.check();
       this._applyAgreementState(report);
+      // 协议确认改为「登录页勾选 + 用户主动点击查看」：不再自动弹授权弹窗。
+      // 这里只更新在线服务放行状态，未确认时在线服务受限、本地编辑不受影响。
       if (report?.released) {
         return;
       }
-      await this._openAgreementFlow(report);
+      return;
     } finally {
       this._agreementGateRunning = false;
     }
@@ -389,6 +392,72 @@ class App {
       onlineBlocked: !!flag,
       offline: false
     });
+  }
+
+  /**
+   * 用户主动点击协议链接时打开只读全文查看弹窗。
+   * 与「登录后自动授权的弹窗」彻底分开：这里不产生同意/暂不/拒绝动作，
+   * 只是把协议正文展示给用户读，登录页的勾选才是真正的授权动作。
+   * @param {string} type 协议类型（image_toolbox / unified）
+   */
+  async _openAgreementViewer(type) {
+    try {
+      // 走一次判定以拿到最新的版本与正文（含热更新覆盖）；失败时至少用本地构建期内联文本。
+      const report = await this.agreementService?.check?.();
+      const items = Array.isArray(report?.items) ? report.items : [];
+      const wanted = items.find((item) => item.type === type);
+      const viewerItems = wanted
+        ? [wanted]
+        : items.slice(0, 1);
+      // 兜底：连 check 都没拿到（离线/未初始化）时用内置图箱协议全文。
+      const fallback = this._builtinAgreementItem(type);
+      const list = viewerItems.length ? viewerItems : [fallback];
+      this.shell.openAgreementModal({
+        items: this._toModalAgreementItems(list),
+        notice: '这是协议全文阅读，勾选同意请在登录弹窗中完成。',
+        readOnly: true,
+        openUrl: (url) => this._openExternalUrl(url)
+      });
+    } catch (err) {
+      console.warn('[App] 打开协议查看失败:', err);
+      const fallback = this._builtinAgreementItem(type);
+      this.shell.openAgreementModal({
+        items: this._toModalAgreementItems([fallback]),
+        readOnly: true,
+        openUrl: (url) => this._openExternalUrl(url)
+      });
+    }
+  }
+
+  /**
+   * 只读查看失败时的内置兜底条目（图箱协议构建期内联，离线可读）。
+   * @param {string} type
+   * @returns {object} 判定条目形状
+   */
+  _builtinAgreementItem(type) {
+    const titles = { image_toolbox: '图片工具箱用户服务协议', unified: '统一账号服务协议' };
+    if (type === 'image_toolbox') {
+      const builtin = IMAGE_TOOLBOX_AGREEMENT;
+      return {
+        type: 'image_toolbox',
+        title: titles.image_toolbox,
+        version: builtin.version,
+        text: builtin.text,
+        viewUrl: null,
+        status: 'ok',
+        confirmable: false
+      };
+    }
+    // 统一账号协议无内置全文，提示在线查看
+    return {
+      type: 'unified',
+      title: titles.unified,
+      version: null,
+      text: '统一账号服务协议在线获取中，请稍后重试或点击「在线查看」。',
+      viewUrl: null,
+      status: 'offline-fallback',
+      confirmable: false
+    };
   }
 
   /** 退出登录：复位协议确认状态、清空 Query 缓存并关掉还开着的授权弹窗。 */
@@ -553,11 +622,18 @@ class App {
     // 退出登录则复位状态并关掉还开着的授权弹窗（弹窗在登录态下才有意义）。
     this._eventBusUnsubscribers.push(
       eventBus.on('account:loginSuccess', () => {
+        // 登录成功只更新协议状态，不再自动弹授权弹窗（勾选已在登录页完成）。
         this._runAgreementGate().catch((err) => {
           console.warn('[App] 登录后的协议确认检查失败:', err);
         });
       }),
-      eventBus.on('account:logout', () => this._resetAgreementGate())
+      eventBus.on('account:logout', () => this._resetAgreementGate()),
+      // 用户主动点击登录页的协议链接时才打开只读全文弹窗。
+      eventBus.on('agreement:viewRequested', (payload) => {
+        this._openAgreementViewer(payload?.type || 'image_toolbox').catch((err) => {
+          console.warn('[App] 协议查看失败:', err);
+        });
+      })
     );
 
     // ═══ 导出 ═══

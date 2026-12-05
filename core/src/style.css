@@ -3900,9 +3900,45 @@ html, body {
   margin: 0;
 }
 
+/* 登录页协议勾选：默认未勾，必须勾选才能登录 */
+.login-modal__agreement {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  margin: 4px 0 0;
+}
+
+.login-modal__agreement-check {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-color, #597EF7);
+  cursor: pointer;
+}
+
+.login-modal__agreement-link {
+  color: var(--accent-color, #597EF7);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.login-modal__agreement-link:hover {
+  text-decoration: underline;
+}
+
+/* 协议只读查看弹窗：隐藏决策按钮区，正文可滚动 */
+.agreement-modal--readonly .agreement-modal__body {
+  max-height: 60vh;
+}
 
 
-/* 閳烘劏鏅查埡?娣囨繂鐡ㄩ弽鐓庣础瀵湱鐛?閳烘劏鏅查埡?*/
+
+/* 保存格式选择弹窗 */
 .save-dialog-overlay {
   position: fixed;
   inset: 0;
