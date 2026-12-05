@@ -93,7 +93,7 @@ ON CONFLICT (user_id, agreement_type, agreement_version) DO UPDATE SET
 
 ## 四、版本真相源与哈希口径
 
-1. **图箱协议**：真相源是图箱后端 `agreement_versions` 表；客户端内置文本与构建期哈希（SHA-256，对仓库 `USER_AGREEMENT.md` 检出原文计算，**注意 CRLF 行尾陷阱：必须对检出原文算并复算验证**）。服务端下发 `contentHash`，客户端上报不一致 → 409 自愈。
+1. **图箱协议（热更新后）**：真相源是图箱后端 `agreement_versions` 表；服务端公开最新版本接口（轻量，只版本 + 哈希），客户端启动时比对版本号：一致则零流量，不一致才拉全文并复算 SHA-256，校验通过后覆盖本地运行时缓存并弹窗重新确认；离线用本地那份。随包内置的最新版文本（2026.11.27）从「真相源」降级为**离线兜底 + 覆盖目标**：`generated/imageToolboxAgreement.js` 是构建期产物、运行时只读，在线覆盖写入 `agreementCache` 的运行时本地缓存键。哈希口径为 LF 归一化后的 SHA-256（**注意 CRLF 行尾陷阱：必须对归一化原文算并复算验证**）；服务端下发 `contentHash` 与本地校验值一致才允许覆盖，上报不一致 → 409 自愈。版本探测的缓存/去重/失效用 `@tanstack/query-core` 共享 QueryClient 承载（见 §六）。
 2. **统一协议**：真相源是 Identity；文本在线获取（latest 接口直接返回协议全文或文本 URL + 版本号 + 哈希）。客户端校验「拉取文本的 SHA-256 === 接口声明哈希」后展示；**用户同意后缓存到本地**（缓存键含版本号，如 `unified_agreement_text_2026.11.02`），缓存用于二次展示与离线判定，举证以 Identity 服务端记录为准。
 3. 两份协议各自独立追版本，互不阻塞：统一协议出 v2 而图箱协议未变时，只需重新确认统一协议那份。
 
@@ -103,7 +103,8 @@ ON CONFLICT (user_id, agreement_type, agreement_version) DO UPDATE SET
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/agreements/latest?type=image_toolbox_agreement` | `{ agreementType, agreementVersion, contentHash, publishedAt, viewUrl }` |
+| GET | `/api/agreements/version?type=image_toolbox_agreement` | 轻量版本探测：`{ agreementVersion, contentHash }`（热更新，无全文） |
+| GET | `/api/agreements/latest?type=image_toolbox_agreement` | `{ agreementType, agreementVersion, contentHash, publishedAt, viewUrl, content }`（含全文，供版本不一致时热更新覆盖本地） |
 | GET | `/api/me/agreements?type=image_toolbox_agreement` | `{ agreementType, acceptedVersion, firstAcceptedAt, lastAcceptedAt, acceptCount }`；无记录时 `acceptedVersion: null` |
 | POST | `/api/me/agreements/acceptances` | Body：`{ agreementType, agreementVersion, contentHash, platform, clientVersion }`；服务端从 token 取 user_id、从请求取 IP/UA；hash 校验失败 → 409 `AGREEMENT_VERSION_MISMATCH` |
 
@@ -124,19 +125,22 @@ ON CONFLICT (user_id, agreement_type, agreement_version) DO UPDATE SET
 ### 6.1 模块落点
 
 - **`core/src/identity/IdentityClient.js`** 新增方法（图箱后端桥接，401 刷新模式同 `uploadAvatar`）：
-  - `fetchLatestAgreement(type)` / `getMyAgreement(type)` / `acceptAgreement({ type, version, contentHash })`
-- **统一协议在线获取与缓存**：新增 `core/src/identity/UnifiedAgreementClient.js`——调 Identity latest 接口拉取文本与哈希，**校验哈希后展示，同意后写本地缓存**（`unified_agreement_text_{version}`）；离线时读缓存。
-- **图箱协议内联**：`USER_AGREEMENT.md` 构建期打包进 bundle（对齐 `core/src/ai/assetSource.js` 内联思路；loader 或构建生成模块，实施时评估），并注入预计算哈希。
-- **判定**：`core/src/identity/AgreementGate.js`（纯逻辑）——输入两份协议各自的 `{ latest, mine, local(内置文本或缓存) }`，输出每份 `ok | need-accept(never|outdated) | offline-fallback`；**两份都 ok 才放行**。
+  - `fetchAgreementVersion(type)`（轻量版本探测：`GET /api/agreements/version?type=` → `{ agreementVersion, contentHash }`）/ `fetchLatestAgreement(type)`（现带全文 content）/ `getMyAgreement(type)` / `acceptAgreement({ type, version, contentHash })`
+- **统一协议在线获取与缓存**：`core/src/identity/UnifiedAgreementClient.js`——调 Identity latest 接口拉取文本与哈希，**校验哈希后展示，同意后写本地缓存**（`unified_agreement_text_{version}`）；离线时读缓存。Identity 侧接口已上线，路径不变。
+- **图箱协议热更新**：`core/src/identity/AgreementHotUpdater.js`——用 `QueryObserver` 订阅 `QUERY_KEYS.agreementVersion`（共享 `core/src/cache/queryClient.js` QueryClient，staleTime 启动周期内复用，queryFn 复用 IdentityClient `_apiFetch`，不新增网络出口）。本地版本 == 服务端版本 → 零全文请求；不一致 → `QUERY_KEYS.agreementContent(version)` 拉全文、LF 归一化复算 SHA-256，校验通过才写 `agreementCache` 的运行时覆盖键并 `invalidateAgreementQueries()`，失败拒绝覆盖并报错；离线用本地那份。`generated/imageToolboxAgreement.js` 保留为构建期兜底（当前 2026.11.27 版），不再是哈希真相源。账号切换/登出调 `clearQueryCache()` 防跨账号串味。
+- **判定**：`core/src/identity/AgreementGate.js`（纯逻辑）——输入两份协议各自的 `{ latest, mine, local(内置文本或缓存) }`，输出每份 `ok | need-accept(never|outdated) | offline-fallback`；**两份都 ok 才放行**。AgreementService 接入热更新结果，覆盖本地后版本比用户已同意的更新则由 Gate 给出 need-accept 触发重新确认弹窗。
 - **UI**：`EditorShell` 模态框——标题「用户协议授权」；两个可折叠区块（统一账号协议[在线文本] / 图片工具箱协议[内置文本]），**各带独立勾选框**；两个都勾选后「同意并继续」可用；按钮文案注明「将同时向统一账号服务与图片工具箱服务确认协议」。提供「不同意」→ 退出登录。
-- **本地缓存**：`agreement_accepted_{type}`（已同意版本，降级判定用）+ `unified_agreement_text_{version}`（统一协议文本缓存）。
+- **本地缓存**：`agreement_accepted_{type}`（已同意版本，降级判定用）+ `unified_agreement_text_{version}`（统一协议文本缓存）+ `image_toolbox_agreement_overlay`（图箱协议热更新运行时覆盖：版本 + 全文 + 哈希，构建期 generated 文件只读）。
 
 ### 6.2 判定与上报流程
 
 ```text
 启动/登录成功
+  → 图箱协议热更新：QueryObserver 订阅 version 接口轻量比对
+       ├─ 版本一致 → 零全文流量，用本地版本
+       └─ 版本不一致 → 拉全文 + SHA-256 校验 → 通过则覆盖本地 + invalidate；失败拒绝覆盖并报错
   → 并行拉取：图箱 latest+mine ｜ 统一协议 latest（文本+哈希+mine）
-  → Gate 对两份协议分别判定
+  → Gate 对两份协议分别判定（在线覆盖后的版本比已同意的更新 → need-accept 重新确认）
   → 任一份 need-accept → 授权弹窗（仅展示需要确认的份；另一份显示「已同意」状态）
   → 用户分别勾选两份 → 点击「同意并继续」
   → 并发两个 POST（各带对应 type+version+hash）：
@@ -200,13 +204,14 @@ ON CONFLICT (user_id, agreement_type, agreement_version) DO UPDATE SET
 10. 仅一份过期 → 弹窗只展示该份，确认后仅发出对应请求；
 11. 统一协议缓存：同意后断网重启，弹窗可离线展示缓存文本；409 场景自愈；
 12. 离线降级不出现弹窗死锁，本地编辑可用；恢复联网补偿上报成功；
-13. 全部构建门禁通过（含 verify-doc-refs 与安全加固）。
+13. 热更新：本地版本==服务端版本零全文请求；版本不一致拉全文 + SHA-256 校验通过后覆盖本地并触发重新确认；哈希校验失败拒绝覆盖；账号切换清 Query 缓存；内置兜底更新为 2026.11.27 版（hash b6118b0…b4b7）；
+14. 全部构建门禁通过（含 verify-doc-refs 与安全加固）。
 
 ## 十、实施拆分
 
 | 任务 | 项目 | 卡 |
 | --- | --- | --- |
-| 图箱后端：两张表 + 3 接口 + 图箱协议版本登记（2026.11.02 + 哈希） | 图片工具箱后端 | `t-mvyyuw93-phadnn` |
+| 图箱后端：两张表 + 4 接口（含 version 轻量探测）+ 图箱协议版本登记（2026.11.27 + 哈希 b6118b0…b4b7） | 图片工具箱后端 | `t-mvyyuw93-phadnn` |
 | Teaven Identity：统一协议版本存储 + 3 接口 + IP/UA 审计口径对齐 | Teaven Identity | 实施前创建（本策划 §3.2/§5.2 为规范） |
 | 客户端：双协议 Gate + 授权弹窗（双勾选双上报）+ 统一协议在线获取与缓存 + 图箱协议内联与哈希 | 图片工具箱客户端 | `t-mvyz3n0z-49q0rr` |
 | 《隐私政策》文本与披露（两服务的确认记录、IP、Token 等） | 图片工具箱 | 弹窗上线前完成 |

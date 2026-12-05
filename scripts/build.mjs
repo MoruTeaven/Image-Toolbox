@@ -82,9 +82,12 @@
  *      off, and the 16384px browser canvas edge clamp, plus a mutation
  *      self-check.
  *  12. generate-agreement-asset.mjs --check + verify-agreement-gate.mjs - the
- *      user-agreement confirmation chain: the built-in agreement asset must
- *      match USER_AGREEMENT.md byte for byte (LF-normalized, hash recomputed),
- *      AgreementGate's decision table must hold (ok / need-accept /
+ *      user-agreement confirmation chain: the built-in asset is only an offline
+ *      fallback / overwrite target (self-consistent with USER_AGREEMENT.md),
+ *      not the hash source of truth - the server publishes the latest version
+ *      and the client hot-updates via TanStack Query (version probe -> zero
+ *      traffic when equal, full text + SHA-256 check + local overwrite when
+ *      different). AgreementGate's decision table must hold (ok / need-accept /
  *      offline-fallback, cache only as a degradation basis), the three upload
  *      endpoints on both backends must keep their contract (URL / body /
  *      Bearer / 401 refresh-retry / 409 surfaced), offline submission must
@@ -645,17 +648,19 @@ log(c.cyan('Checking export resolution restoration ...'));
 node('verify-export-resolution.mjs');
 
 // ---------------------------------------------------------------------------
-// Gate 12 - user agreement confirmation. Two backends, one built-in asset and
-// a local cache: the asset must stay in lockstep with USER_AGREEMENT.md (a
-// stale asset ships stale text and guarantees a 409 on submit), the gate's
-// decision table keeps "cache only as a degradation basis" true, both upload
-// contracts keep their shape (and 409 must surface instead of being retried
-// blind), and offline failures must queue for compensation rather than
+// Gate 12 - user agreement confirmation. Two backends, one built-in fallback
+// asset (self-consistent with USER_AGREEMENT.md, but no longer the hash source
+// of truth - the server publishes the latest version and the client hot-updates
+// via TanStack Query). The gate's decision table keeps "cache only as a
+// degradation basis" true, the online hot-update contract holds (zero traffic
+// on equal version, full text + SHA-256 check + local overwrite on mismatch),
+// both upload contracts keep their shape (and 409 must surface instead of being
+// retried blind), and offline failures must queue for compensation rather than
 // deadlocking local editing. The mutation self-check re-runs the suite in a
 // child process because ESM caches modules - a fresh process reloads the
 // mutated file.
 // ---------------------------------------------------------------------------
-log(c.cyan('Checking agreement asset freshness ...'));
+log(c.cyan('Checking built-in agreement fallback ...'));
 node('generate-agreement-asset.mjs', '--check');
 log(c.cyan('Checking agreement gate ...'));
 node('verify-agreement-gate.mjs');

@@ -7,6 +7,13 @@
  * SHA-256，生成 core/src/identity/generated/imageToolboxAgreement.js：
  * 协议全文 + 版本号 + 预计算哈希一起进 bundle，uTools/ZTools 断网也能读全文。
  *
+ * 真相源说明（卡 t-mwz1n6b4-b61xjm 热更新后）
+ * --------------------------------------------
+ * 本模块是**离线兜底 + 在线覆盖目标**，不再是哈希真相源：服务端公开最新
+ * 版本号，客户端启动时比对，不一致才拉全文 + SHA-256 校验后覆盖本地运行时
+ * 缓存（见 core/src/identity/AgreementHotUpdater.js）。--check 只验证兜底
+ * 资源自身与仓库原文自洽，不用于判定「当前生效版本」。
+ *
  * 为什么是「生成 JS 模块」而不是 esbuild loader
  * --------------------------------------------
  * 协议确认需要的不只是文本，还有**预计算的哈希**：上报给服务端的哈希必须
@@ -28,7 +35,7 @@
  * 用法
  * ----
  *   node scripts/generate-agreement-asset.mjs           # 重新生成
- *   node scripts/generate-agreement-asset.mjs --check    # 只校验是否最新（门禁用）
+ *   node scripts/generate-agreement-asset.mjs --check    # 校验兜底资源与原文自洽（门禁用）
  *
  * 退出码：0 = 通过；1 = 校验失败或生成失败。
  */
@@ -127,11 +134,11 @@ try {
 if (checkOnly) {
   const current = fs.existsSync(TARGET) ? fs.readFileSync(TARGET, 'utf8') : '';
   if (current !== content) {
-    console.error('❌ 内置协议资源已过期：core/src/identity/generated/imageToolboxAgreement.js 与 USER_AGREEMENT.md 不一致。');
+    console.error('❌ 内置兜底协议资源与 USER_AGREEMENT.md 不自洽：请运行 node scripts/generate-agreement-asset.mjs 重新生成。');
     console.error('   请运行：node scripts/generate-agreement-asset.mjs');
     process.exit(1);
   }
-  console.log('✅ 内置协议资源与 USER_AGREEMENT.md 一致');
+  console.log('✅ 内置兜底协议资源与 USER_AGREEMENT.md 自洽（在线版本以服务端为准）');
   process.exit(0);
 }
 

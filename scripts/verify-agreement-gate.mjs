@@ -15,8 +15,12 @@
  *   4. 弹窗可交互性回归 —— 「同意」按钮忘了 disabled 初始态，或勾选文案丢失，
  *      用户可能没读协议就一键放行。
  *
- * 断言分五组：内置资源一致性、判定规则决策表、上报契约（fetch 注入捕获请求
- * 形状）、服务层降级与补偿、源码级结构断言。
+ * 断言分六组：内置兜底资源合法性、判定规则决策表、上报契约（fetch 注入捕获
+ * 请求形状）、服务层降级与补偿、协议热更新契约（TanStack Query）、源码级结构断言。
+ *
+ * 真相源变更（卡 t-mwz1n6b4-b61xjm）：内置资源从「唯一真相源」降级为
+ * 「离线兜底 + 覆盖目标」；版本真相源 = 服务端。因此不再断言内置资源与
+ * USER_AGREEMENT.md 逐字节一致，改为断言内置兜底文本合法 + 在线覆盖逻辑契约。
  *
  * 变异自检（--no-self-check 反向使用）
  * -----------------------------------
@@ -47,8 +51,11 @@ import {
   readAcceptedVersion
 } from '../core/src/identity/AgreementGate.js';
 import AgreementService from '../core/src/identity/AgreementService.js';
+import AgreementHotUpdater, { HOT_UPDATE_ERROR } from '../core/src/identity/AgreementHotUpdater.js';
 import UnifiedAgreementClient from '../core/src/identity/UnifiedAgreementClient.js';
 import IdentityClient from '../core/src/identity/IdentityClient.js';
+import { IMAGE_TOOLBOX_AGREEMENT } from '../core/src/identity/generated/imageToolboxAgreement.js';
+import { resetQueryClient, QUERY_KEYS } from '../core/src/cache/queryClient.js';
 import {
   AGREEMENT_CACHE_KEYS,
   removeCache,
@@ -56,7 +63,8 @@ import {
   writeAcceptedVersion,
   readPendingAcceptances,
   listUnifiedTextVersions,
-  readUnifiedText
+  readUnifiedText,
+  readImageToolboxOverlay
 } from '../core/src/identity/agreementCache.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -107,11 +115,11 @@ function parseAgreementVersion(text) {
 }
 
 // ═══════════════════════════════════════════════════════════
-// A. 内置协议资源与 USER_AGREEMENT.md 一致
+// A. 内置兜底协议资源（离线兜底 + 覆盖目标，不再是哈希真相源）
 // ═══════════════════════════════════════════════════════════
 
 function assertBuiltinAsset() {
-  console.log('\n[A] 内置协议资源一致性');
+  console.log('\n[A] 内置兜底协议资源合法性');
   let asset = null;
   try {
     asset = extractGeneratedAgreement(readFile('core/src/identity/generated/imageToolboxAgreement.js'));
@@ -121,19 +129,17 @@ function assertBuiltinAsset() {
     return;
   }
 
-  const rawSource = readFile('USER_AGREEMENT.md');
-  const text = normalizeAgreementText(rawSource);
-  const version = parseAgreementVersion(text);
-
-  check('协议全文与原文一致（LF 归一化）', asset.text === text,
-    `长度 ${asset.text?.length} vs ${text.length}`);
+  // 热更新后真相源是服务端；内置资源只要求「存在且为合法协议」：
+  // 版本号格式合法、文本是可读的协议全文（含标题与条款）、哈希是 64 位 hex。
   check('协议类型为 image_toolbox_agreement', asset.type === 'image_toolbox_agreement', asset.type);
-  check('协议版本取自原文', asset.version && asset.version === version,
-    `${asset.version} vs ${version}`);
-  check('contentHash 等于原文 SHA-256', asset.contentHash === sha256Hex(text),
-    `${asset.contentHash?.slice(0, 12)} vs ${sha256Hex(text).slice(0, 12)}`);
-  check('文本非空', typeof asset.text === 'string' && asset.text.length > 1000,
+  check('协议版本号格式合法', /^\d{4}\.\d{2}\.\d{2}(?:-[A-Za-z0-9.]+)?$/.test(asset.version || ''), asset.version);
+  check('协议全文非空且为合法协议文本',
+    typeof asset.text === 'string' && asset.text.length > 1000
+    && /用户服务协议/.test(asset.text) && /协议版本/.test(asset.text),
     `length=${asset.text?.length}`);
+  check('内置哈希是 64 位小写 hex', /^[0-9a-f]{64}$/.test(asset.contentHash || ''), asset.contentHash);
+  check('内置哈希与内置文本自洽（LF 口径）', asset.contentHash === sha256Hex(normalizeAgreementText(asset.text)),
+    `${asset.contentHash?.slice(0, 12)} vs ${sha256Hex(normalizeAgreementText(asset.text)).slice(0, 12)}`);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -716,6 +722,84 @@ async function assertServiceBehaviour() {
 }
 
 // ═══════════════════════════════════════════════════════════
+// D2. 协议热更新契约（版本比对零流量 / 不一致拉全文 / 哈希失败拒绝覆盖 / queryKey）
+// ═══════════════════════════════════════════════════════════
+
+async function assertHotUpdateContract() {
+  console.log('\n[D2] 协议热更新契约（TanStack Query）');
+
+  const localVersion = IMAGE_TOOLBOX_AGREEMENT.version;
+  const nextVersion = '2099.12.31';
+  const nextHash = sha256Hex(normalizeAgreementText(IMAGE_TOOLBOX_AGREEMENT.text));
+
+  /** 造一个只实现协议方法的 IdentityClient 替身。 */
+  function makeIdentity(versionPayload, contentPayload) {
+    let latestCalls = 0;
+    return {
+      get latestCalls() { return latestCalls; },
+      async fetchAgreementVersion() { return versionPayload; },
+      async fetchLatestAgreement() {
+        latestCalls += 1;
+        if (contentPayload === undefined) {
+          throw new Error('不应拉全文');
+        }
+        return contentPayload;
+      }
+    };
+  }
+
+  // 1) 本地版本 == 服务端版本：零全文请求
+  resetQueryClient();
+  removeCache(AGREEMENT_CACHE_KEYS.imageToolboxOverlay);
+  let identity = makeIdentity({ agreementVersion: localVersion, contentHash: IMAGE_TOOLBOX_AGREEMENT.contentHash });
+  let result = await new AgreementHotUpdater({ identityClient: identity }).start();
+  check('本地版本一致 → 不拉全文', identity.latestCalls === 0 && result.updated === false,
+    `latestCalls=${identity.latestCalls}`);
+  check('本地版本一致 → 沿用内置兜底', result.local?.textSource === 'builtin', result.local?.textSource);
+
+  // 2) 版本不一致 + 哈希通过：拉全文并覆盖本地
+  resetQueryClient();
+  removeCache(AGREEMENT_CACHE_KEYS.imageToolboxOverlay);
+  identity = makeIdentity(
+    { agreementVersion: nextVersion, contentHash: nextHash },
+    { agreementVersion: nextVersion, contentHash: nextHash, content: IMAGE_TOOLBOX_AGREEMENT.text }
+  );
+  result = await new AgreementHotUpdater({ identityClient: identity }).start();
+  check('版本不一致 → 拉全文', identity.latestCalls === 1 && result.updated === true,
+    `latestCalls=${identity.latestCalls}/updated=${result.updated}`);
+  check('哈希校验通过 → 覆盖本地运行时缓存', readImageToolboxOverlay()?.version === nextVersion,
+    readImageToolboxOverlay()?.version);
+  check('覆盖后本地文本取自 overlay', result.local?.textSource === 'overlay', result.local?.textSource);
+
+  // 3) 版本不一致 + 哈希失败：拒绝覆盖并报错
+  resetQueryClient();
+  removeCache(AGREEMENT_CACHE_KEYS.imageToolboxOverlay);
+  identity = makeIdentity(
+    { agreementVersion: nextVersion, contentHash: '0'.repeat(64) },
+    { agreementVersion: nextVersion, contentHash: '0'.repeat(64), content: IMAGE_TOOLBOX_AGREEMENT.text }
+  );
+  result = await new AgreementHotUpdater({ identityClient: identity }).start();
+  check('哈希不匹配 → 报错 HASH_MISMATCH', result.error?.code === HOT_UPDATE_ERROR.HASH_MISMATCH,
+    result.error?.code);
+  check('哈希不匹配 → 拒绝覆盖本地', readImageToolboxOverlay() === null && result.local?.textSource === 'builtin',
+    String(readImageToolboxOverlay()?.version));
+
+  // 4) 离线：version 接口不可用 → 用本地版本，不死锁
+  resetQueryClient();
+  removeCache(AGREEMENT_CACHE_KEYS.imageToolboxOverlay);
+  identity = {
+    async fetchAgreementVersion() { throw new Error('offline'); },
+    async fetchLatestAgreement() { throw new Error('不应拉全文'); }
+  };
+  result = await new AgreementHotUpdater({ identityClient: identity }).start();
+  check('离线 → 用本地版本且不拉全文', result.updated === false && result.local?.textSource === 'builtin',
+    result.local?.textSource);
+
+  resetQueryClient();
+  removeCache(AGREEMENT_CACHE_KEYS.imageToolboxOverlay);
+}
+
+// ═══════════════════════════════════════════════════════════
 // E. 源码级结构断言（接线、弹窗可交互性、缓存键、门禁接线）
 // ═══════════════════════════════════════════════════════════
 
@@ -753,9 +837,10 @@ function assertSourceStructure() {
   check('App: 409 自愈分支存在', app.includes('status === 409'));
   check('App: 「暂不」分支存在', app.includes("'deferred'"));
   check('App: 拒绝分支存在', app.includes("'declined'"));
-  check('App: IdentityClient 单实例注入 Toolbar/AccountPage',
+  check('App: 共享 IdentityClient 单例注入 Toolbar/AccountPage',
     app.includes('new Toolbar(mounts.toolbar, this.toolManager, this.hostAdapter, this.identityClient)')
-    && /new AccountPage\([\s\S]*?this\.identityClient\s*\n\s*\)/.test(app));
+    && /new AccountPage\([\s\S]*?this\.identityClient\s*\n\s*\)/.test(app)
+    && app.includes('getSharedIdentity()'));
   check('App: 广播 agreement:stateChanged', app.includes("'agreement:stateChanged'"));
 
   // E3. IdentityClient 契约（图箱协议）
@@ -787,14 +872,31 @@ function assertSourceStructure() {
 
   // E7. 登录态事件
   check('AccountPage: 注入共享 IdentityClient',
-    accountPage.includes('this._identity = identity || new IdentityClient()'));
+    accountPage.includes('this._identity = identity || getSharedIdentity()'));
   check('AccountPage: 登录成功广播（两条登录路径）',
     (accountPage.match(/eventBus\.emit\('account:loginSuccess'\)/g) || []).length >= 2);
   check('AccountPage: 退出登录广播', accountPage.includes("eventBus.emit('account:logout')"));
-  check('Toolbar: 注入共享 IdentityClient', toolbar.includes('this._identity = identity || new IdentityClient()'));
+  check('Toolbar: 注入共享 IdentityClient', toolbar.includes('this._identity = identity || getSharedIdentity()'));
 
-  // E8. 门禁接线（生成器 + 本门禁都要被构建调用）
-  check('build: 协议资源一致性检查（--check）',
+  // E8. 热更新接线（真相源=服务端；内置资源仅兜底）
+  const hotSrc = readFile('core/src/identity/AgreementHotUpdater.js');
+  check('热更新: 使用 QueryObserver + 共享 QueryClient',
+    hotSrc.includes('QueryObserver') && hotSrc.includes('getQueryClient()'));
+  check('热更新: queryKey 走 QUERY_KEYS 约定',
+    hotSrc.includes('QUERY_KEYS.agreementVersion') && hotSrc.includes('QUERY_KEYS.agreementContent'));
+  check('热更新: 不一致才拉全文、哈希校验失败拒绝覆盖',
+    hotSrc.includes('HOT_UPDATE_ERROR.HASH_MISMATCH') && hotSrc.includes('writeImageToolboxOverlay'));
+  check('热更新: 覆盖后 invalidateAgreementQueries',
+    hotSrc.includes('invalidateAgreementQueries()'));
+  check('IdentityClient: 轻量版本接口', identityClientSrc.includes('/api/agreements/version?type='));
+  check('AgreementService: 接入 hotUpdater 并以覆盖文本为本地真相',
+    serviceSrc.includes('options.hotUpdater') && serviceSrc.includes('getLocalAgreement?.()'));
+  check('App: 装配 AgreementHotUpdater', app.includes('new AgreementHotUpdater('));
+  check('App: 登出清空 Query 缓存', app.includes('clearQueryCache()'));
+  check('缓存键: 图箱协议运行时覆盖', cacheSrc.includes('image_toolbox_agreement_overlay'));
+
+  // E9. 门禁接线（本门禁要被构建调用；生成器 --check 退化为兜底自洽检查）
+  check('build: 协议兜底资源检查（--check）',
     /generate-agreement-asset\.mjs['"],\s*'--check'/.test(buildScript.replace(/\n\s*/g, ' ')) ||
     (buildScript.includes('generate-agreement-asset.mjs') && buildScript.includes("'--check'")));
   check('build: 协议确认门禁已接线', buildScript.includes("node('verify-agreement-gate.mjs')"));
@@ -841,6 +943,18 @@ const MUTATIONS = [
     file: 'core/src/identity/AgreementService.js',
     from: 'enqueuePendingAcceptance({ type: verdict.type, version, contentHash });',
     to: ';'
+  },
+  {
+    name: 'M7 协议热更新哈希校验失败仍覆盖本地',
+    file: 'core/src/identity/AgreementHotUpdater.js',
+    from: "code: HOT_UPDATE_ERROR.HASH_MISMATCH,",
+    to: "code: 'BYPASS',"
+  },
+  {
+    name: 'M8 协议热更新 queryKey 漂移',
+    file: 'core/src/identity/AgreementHotUpdater.js',
+    from: 'QUERY_KEYS.agreementContent(version.agreementVersion)',
+    to: "['agreement','wrong']"
   }
 ];
 
@@ -917,6 +1031,7 @@ assertGateRules();
 await assertUploadContract();
 await assertUnifiedContract();
 await assertServiceBehaviour();
+await assertHotUpdateContract();
 assertSourceStructure();
 
 console.log(`\n断言 ${passed} 项通过，${failures.length} 项失败`);
