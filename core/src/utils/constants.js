@@ -109,3 +109,10 @@ export const TOOL_GROUPS = {
   view: '视图工具',
   action: '操作',
 };
+
+/**
+ * 功能开关：积分（余额 / 流水 / 每日额度 / 加量包）。
+ *
+ * 后端积分接口与 AI 修图按次扣费链路均已上线，积分页正式开放。
+ */
+export const FEATURE_CREDITS_ENABLED = true;

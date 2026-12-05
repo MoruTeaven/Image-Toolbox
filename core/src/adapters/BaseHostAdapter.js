@@ -151,6 +151,14 @@ class BaseHostAdapter {
       onExit: (callback) => this.onPluginOut(callback),
     };
 
+    // 宿主内置 AI 能力域（uTools / ZTools 免 Key 模型直连）。
+    // 由 preload 暴露的窄接口承接，页面侧不直接持有宿主 AI 对象；
+    // Web / 测试环境没有这些接口时，两个方法分别 reject / 空数组降级。
+    this.ai = {
+      chat: (options) => this.hostAiChat(options),
+      models: () => this.hostAiModels(),
+    };
+
     // 插件进入时携带的待加载图片源。preload 的 onPluginEnter 先一步写入，
     // App 通过 consume 取走（取后即清），避免首次进入与重复进入重复加载。
     this._pendingImageSource = null;
@@ -435,13 +443,25 @@ class BaseHostAdapter {
 
   /**
    * 复制图片到剪贴板
+   *
+   * 必须如实回传宿主函数的执行结果：preload 的 copyImageToClipboard 在
+   * dataURL 无效、nativeImage 解码失败或 clipboard.writeImage 抛错时返回 false。
+   * 过去这里无条件 return true，导致失败也提示「已复制到剪贴板」，用户粘贴时
+   * 才发现剪贴板里什么都没有——「提示成功但粘贴不出来」的直接来源。
    */
   copyImage(data) {
     const copyImageToClipboard = this._getInjected('copyImageToClipboard');
-    if (!copyImageToClipboard) return false;
+    if (!copyImageToClipboard) {
+      return false;
+    }
 
-    copyImageToClipboard(data);
-    return true;
+    try {
+      // 未返回布尔值的旧宿主按成功处理（保持兼容），显式 false 才是失败。
+      return Promise.resolve(copyImageToClipboard(data)).then((ok) => ok !== false);
+    } catch (e) {
+      console.warn('[BaseHostAdapter] 宿主复制图片失败:', e);
+      return false;
+    }
   }
 
   /**
@@ -691,6 +711,53 @@ class BaseHostAdapter {
     } catch (e) {
       console.error('[BaseHostAdapter] 写入二进制文件失败:', e);
       return false;
+    }
+  }
+
+  /**
+   * 当前宿主是否提供内置 AI 能力（仅 uTools / ZTools）。
+   * Web 端没有 preload，注入的接口不存在，故返回 false。
+   * @returns {boolean}
+   */
+  get supportHostAi() {
+    const id = String(this.platform?.id || '').toLowerCase();
+    if (id !== 'utools' && id !== 'ztools') {
+      return false;
+    }
+    return typeof this._getInjected('hostAiChat') === 'function';
+  }
+
+  /**
+   * 调用宿主内置 AI（免用户配置 Key）。
+   * @param {object} options { messages: Array, model?: string }
+   * @returns {Promise<{content:string, [key:string]:*}>>}
+   */
+  hostAiChat(options) {
+    const chat = this._getInjected('hostAiChat');
+    if (typeof chat !== 'function') {
+      return Promise.reject(new Error('当前环境不支持宿主 AI 能力'));
+    }
+    try {
+      return Promise.resolve(chat(options));
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
+
+  /**
+   * 列出宿主内置 AI 的可用模型。
+   * @returns {Promise<Array<{id:string,label:string,value?:string,vision?:boolean}>>}
+   */
+  hostAiModels() {
+    const models = this._getInjected('hostAiModels');
+    if (typeof models !== 'function') {
+      return Promise.resolve([]);
+    }
+    try {
+      return Promise.resolve(models()).then((list) => (Array.isArray(list) ? list : []));
+    } catch (e) {
+      console.warn('[BaseHostAdapter] 获取宿主 AI 模型失败:', e);
+      return Promise.resolve([]);
     }
   }
 

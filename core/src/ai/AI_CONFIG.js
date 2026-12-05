@@ -119,8 +119,11 @@ export const AI_CONFIG_LIMITS = {
   temperature: { min: 0, max: 2, step: 0.1, default: 0.7 },
   maxTokens: { min: 128, max: 7777, step: 128, default: 777 },
   maxInputEdge: 4096,
-  previewMaxEdge: 777,
-  previewQuality: 0.77,
+  // 发给视觉模型的缩略图：实测 777px（~103KB base64）会让 sensenova-6.8-flash-lite
+  // 处理逼近网关 15s 上限、输出被截断；256px（~14KB）6~10s 稳定返回纯 JSON，
+  // 且模型仍能理解画面（实测能识别抽象色块并给出针对性说明）。
+  previewMaxEdge: 256,
+  previewQuality: 0.7,
   timeoutMs: 77000
 };
 
@@ -182,7 +185,9 @@ const _storageKeyOf = (fieldKey) => STORAGE_KEYS[fieldKey === 'apiKey' ? 'apiKey
 
 // ── 提供商 / 模型两级配置 ──
 //
-// 结构：提供商 { id, label, baseUrl, models: string[] }，Key 按提供商单独存本机。
+// 结构：提供商 { id, label, baseUrl, models: string[], aliases?: Record<模型名, 别名> }，
+// Key 按提供商单独存本机。aliases 是可选的展示别名映射（真实模型名 → 用户友好名），
+// 只影响 UI 显示，请求仍用真实模型名。
 // 这样用户可以一次配置多个服务商（OpenAI / DeepSeek / 自建网关…），
 // 每个服务商下挂多个模型，使用时在右侧栏选「提供商 · 模型」。
 
@@ -206,7 +211,11 @@ const _readProviders = () => {
         id: String(item.id || _generateProviderId()),
         label: String(item.label || ''),
         baseUrl: String(item.baseUrl || ''),
-        models: Array.isArray(item.models) ? item.models.map((m) => String(m)).filter(Boolean) : []
+        models: Array.isArray(item.models) ? item.models.map((m) => String(m)).filter(Boolean) : [],
+        // 别名映射：仅展示用，key=真实模型名，value=别名；老配置无此字段时为空
+        aliases: item.aliases && typeof item.aliases === 'object' && !Array.isArray(item.aliases)
+          ? Object.fromEntries(Object.entries(item.aliases).filter(([k, v]) => k && typeof v === 'string').map(([k, v]) => [String(k), String(v)]))
+          : {}
       }));
   } catch {
     console.warn('[AI_CONFIG] 提供商配置解析失败，按空配置处理');
@@ -215,6 +224,96 @@ const _readProviders = () => {
 };
 
 const _writeProviders = (providers) => _writeSync(STORAGE_KEYS.providers, JSON.stringify(providers));
+
+/**
+ * Teaven AI 虚拟服务商：登录账号后按次消耗积分，由后端中转，不存本机 Key。
+ *
+ * 它不是用户配置出来的服务商，因此不进入持久化存储，只在读取视图里注入，
+ * 也不允许增删改（见 updateProvider/removeProvider/addModel/removeModel 的守卫）。
+ * id 与 ai/TeavenCloudProvider.js 的 TEAVEN_CLOUD_PROVIDER_ID 保持一致；
+ * 这里不反过来 import Provider，避免 AI_CONFIG ↔ Provider 循环依赖。
+ */
+const TEAVEN_CLOUD_PROVIDER = {
+  id: 'teaven-cloud',
+  label: 'Teaven AI（登录使用积分）',
+  baseUrl: '',
+  models: ['auto'],
+  aliases: { auto: '自动' },
+  virtual: true,
+  hasKey: true
+};
+
+/**
+ * 宿主内置 AI 虚拟服务商（uTools / ZTools 免 Key 模型直连）。
+ *
+ * 与 Teaven Cloud 一样不持久化、不需要 Key、不进编辑表单；区别是模型列表
+ * 来自宿主动态上报（utools.allAiModels / ztools.allAiModels），只有真正提供
+ * 该能力的平台才会注入它。由 App 启动时调 setHostAiSupport() 装配。
+ */
+const HOST_AI_PROVIDER = {
+  id: 'host-ai',
+  label: '宿主 AI',
+  baseUrl: '',
+  models: ['auto'],
+  aliases: { auto: '自动' },
+  virtual: true,
+  hostAi: true,
+  hasKey: true
+};
+
+/** 宿主 AI 是否已装配（未装配时不出现在列表里）。 */
+let _hostAiSupported = false;
+
+/**
+ * 模型别名权威映射的内置部分：不依赖用户存储，永远生效。
+ * - auto → 自动：Teaven AI 虚拟服务商的默认模型，由服务端自动选模型。
+ */
+const BUILTIN_MODEL_ALIASES = {
+  auto: '自动'
+};
+
+/**
+ * 装配宿主内置 AI 能力（由 App 启动时调用）。
+ * 只有支持该能力的平台才会注入虚拟服务商；模型列表取宿主实时上报的值，
+ * 空列表时至少保留 auto（走宿主默认模型）。
+ * @param {object} params
+ * @param {string} params.hostName 宿主显示名（如 uTools / ZTools）
+ * @param {Array<{id:string,label:string,value?:string}>} [params.models] 宿主上报模型
+ */
+export function setHostAiSupport({ hostName, models = [] } = {}) {
+  if (!hostName) {
+    _hostAiSupported = false;
+    return;
+  }
+  const list = (Array.isArray(models) ? models : [])
+    .map((m) => String(m?.value || m?.id || '').trim())
+    .filter(Boolean);
+  HOST_AI_PROVIDER.label = `${hostName} AI（免配置）`;
+  HOST_AI_PROVIDER.models = list.length ? list : ['auto'];
+  HOST_AI_PROVIDER.aliases = {};
+  if (list.length) {
+    // 用宿主返回的 label 做展示别名，value/id 作真实执行模型名
+    for (const m of models) {
+      const value = String(m?.value || m?.id || '').trim();
+      const label = String(m?.label || '').trim();
+      if (value && label) {
+        HOST_AI_PROVIDER.aliases[value] = label;
+      }
+    }
+  } else {
+    HOST_AI_PROVIDER.aliases = { auto: '自动（宿主默认）' };
+  }
+  _hostAiSupported = true;
+}
+
+/** 已持久化的服务商 + 虚拟服务商（读取视图，仅供展示与选择）。 */
+const _allProviders = () => {
+  const virtuals = [TEAVEN_CLOUD_PROVIDER];
+  if (_hostAiSupported) {
+    virtuals.push(HOST_AI_PROVIDER);
+  }
+  return [...virtuals, ..._readProviders()];
+};
 
 /**
  * 旧版单套配置 → 新版两级配置的一次性迁移。
@@ -258,7 +357,11 @@ function _migrateLegacyConfig() {
  */
 export function listProviders() {
   _migrateLegacyConfig();
-  return _readProviders().map((provider) => {
+  return _allProviders().map((provider) => {
+    // 虚拟服务商不需要 Key，hasKey 直接标记为真，避免 UI 显示「缺 Key」
+    if (provider.virtual) {
+      return { ...provider };
+    }
     const key = getProviderKey(provider.id);
     return { ...provider, key, hasKey: !!key };
   });
@@ -270,7 +373,70 @@ export function listProviders() {
  * @returns {object|null}
  */
 export function getProvider(providerId) {
-  return _readProviders().find((provider) => provider.id === providerId) || null;
+  return _allProviders().find((provider) => provider.id === providerId) || null;
+}
+
+/**
+ * 取模型的展示别名（唯一权威来源）：内置别名（auto→自动）优先，
+ * 其次用户为该服务商配置的别名，都没有时返回真实模型名。
+ *
+ * 只对展示生效——执行请求仍用真实模型名，别名的增删改不影响调用。
+ * @param {string} providerId 服务商 id
+ * @param {string} model 真实模型名
+ * @returns {string} 展示名
+ */
+export function getModelAlias(providerId, model) {
+  const name = String(model || '');
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_MODEL_ALIASES, name)) {
+    return BUILTIN_MODEL_ALIASES[name];
+  }
+  const provider = providerId ? getProvider(providerId) : null;
+  const alias = provider?.aliases?.[name];
+  return alias && String(alias).trim() ? String(alias) : name;
+}
+
+/**
+ * 是否为「不可增删改模型/别名」的虚拟服务商。
+ * Teaven Cloud 与宿主 AI 都是运行时注入的虚拟项，不进持久化存储，
+ * 因此不能被改名、删除或增删改模型。
+ * @param {string} providerId
+ * @returns {boolean}
+ */
+const _isImmutableVirtual = (providerId) => (
+  providerId === TEAVEN_CLOUD_PROVIDER.id || providerId === HOST_AI_PROVIDER.id
+);
+
+/**
+ * 给某服务商的模型设置/清除别名。传空串清除别名（恢复显示真实模型名）。
+ * 虚拟服务商（Teaven Cloud / 宿主 AI）不允许设置——别名由内置/宿主提供。
+ * @param {string} providerId
+ * @param {string} model 真实模型名
+ * @param {string} alias 别名（空串 = 清除）
+ * @returns {boolean} 是否成功
+ */
+export function setModelAlias(providerId, model, alias) {
+  if (_isImmutableVirtual(providerId)) {
+    return false;
+  }
+  const name = String(model || '').trim();
+  if (!name) {
+    return false;
+  }
+  const providers = _readProviders();
+  const target = providers.find((provider) => provider.id === providerId);
+  if (!target || !target.models.includes(name)) {
+    return false;
+  }
+  const aliases = { ...(target.aliases || {}) };
+  const value = String(alias || '').trim();
+  if (value) {
+    aliases[name] = value;
+  } else {
+    delete aliases[name];
+  }
+  target.aliases = aliases;
+  _writeProviders(providers);
+  return true;
 }
 
 /**
@@ -298,6 +464,9 @@ export function addProvider({ label = '', baseUrl = '' } = {}) {
  * @returns {boolean}
  */
 export function updateProvider(providerId, patch = {}) {
+  if (_isImmutableVirtual(providerId)) {
+    return false;
+  }
   const providers = _readProviders();
   const target = providers.find((provider) => provider.id === providerId);
   if (!target) {
@@ -319,6 +488,9 @@ export function updateProvider(providerId, patch = {}) {
  * @returns {boolean}
  */
 export function removeProvider(providerId) {
+  if (_isImmutableVirtual(providerId)) {
+    return false;
+  }
   const providers = _readProviders();
   const next = providers.filter((provider) => provider.id !== providerId);
   if (next.length === providers.length) {
@@ -365,6 +537,9 @@ export function setProviderKey(providerId, apiKey) {
  * @returns {boolean} 是否真的新增了
  */
 export function addModel(providerId, modelName) {
+  if (_isImmutableVirtual(providerId)) {
+    return false;
+  }
   const name = String(modelName || '').trim();
   if (!name) {
     return false;
@@ -389,6 +564,9 @@ export function addModel(providerId, modelName) {
  * @returns {boolean}
  */
 export function removeModel(providerId, modelName) {
+  if (_isImmutableVirtual(providerId)) {
+    return false;
+  }
   const providers = _readProviders();
   const target = providers.find((provider) => provider.id === providerId);
   if (!target) {
@@ -418,26 +596,40 @@ export function removeModel(providerId, modelName) {
  */
 export function getActiveSelection() {
   _migrateLegacyConfig();
-  const providers = _readProviders();
-  if (providers.length === 0) {
-    return { providerId: '', model: '' };
-  }
+  const storedProviders = _readProviders();
   const selectedProviderId = _readSync(STORAGE_KEYS.activeProvider) || '';
   const selectedModel = _readSync(STORAGE_KEYS.activeModel) || '';
-  const selected = providers.find((item) => item.id === selectedProviderId);
+
+  // 虚拟服务商仅在用户显式选中时生效，不参与自动回退——
+  // 否则新用户（或选中项失效的用户）会被默认切到它，违背「点击启用」的约定。
+  if (selectedProviderId === TEAVEN_CLOUD_PROVIDER.id) {
+    // 历史上这里存的是 'default'；虚拟服务商现统一为 'auto'，读取时平滑迁移。
+    return { providerId: TEAVEN_CLOUD_PROVIDER.id, model: 'auto' };
+  }
+  if (selectedProviderId === HOST_AI_PROVIDER.id && _hostAiSupported) {
+    const model = HOST_AI_PROVIDER.models.includes(selectedModel)
+      ? selectedModel
+      : HOST_AI_PROVIDER.models[0];
+    return { providerId: HOST_AI_PROVIDER.id, model: model || 'auto' };
+  }
+
+  if (storedProviders.length === 0) {
+    return { providerId: '', model: '' };
+  }
+  const selected = storedProviders.find((item) => item.id === selectedProviderId);
 
   if (selected && selected.models.length > 0) {
     const model = selected.models.includes(selectedModel) ? selectedModel : selected.models[0];
     return { providerId: selected.id, model };
   }
 
-  const usable = providers.find((item) => item.models.length > 0);
+  const usable = storedProviders.find((item) => item.models.length > 0);
   if (usable) {
     const model = usable.models.includes(selectedModel) ? selectedModel : usable.models[0];
     return { providerId: usable.id, model };
   }
 
-  const provider = selected || providers[0];
+  const provider = selected || storedProviders[0];
   return { providerId: provider.id, model: '' };
 }
 
@@ -650,11 +842,18 @@ export function getAiBaseUrlIssue(baseUrl) {
  */
 export function validateAiConfig(config = getAiConfig()) {
   const errors = {};
-  const issue = getAiBaseUrlIssue(config.baseUrl);
-  if (issue === AI_CONFIG_STATUS.NO_BASE_URL) {
-    errors.baseUrl = '请填写服务地址';
-  } else if (issue === AI_CONFIG_STATUS.INSECURE_BASE_URL) {
-    errors.baseUrl = '公网服务地址需要以 https:// 开头（本机或局域网地址可用 http://）';
+  // 虚拟服务商（Teaven Cloud 走后端中转、宿主 AI 走宿主模型）baseUrl 为空属正常；
+  // 登录态检查放在执行入口，这里只校验「选中了模型」这一条，
+  // 保持 AI_CONFIG 不依赖 IdentityClient / HostAdapter。
+  const selectedId = getActiveSelection().providerId;
+  const isVirtual = selectedId === 'teaven-cloud' || selectedId === 'host-ai';
+  if (!isVirtual) {
+    const issue = getAiBaseUrlIssue(config.baseUrl);
+    if (issue === AI_CONFIG_STATUS.NO_BASE_URL) {
+      errors.baseUrl = '请填写服务地址';
+    } else if (issue === AI_CONFIG_STATUS.INSECURE_BASE_URL) {
+      errors.baseUrl = '公网服务地址需要以 https:// 开头（本机或局域网地址可用 http://）';
+    }
   }
   if (!String(config.model || '').trim()) {
     errors.model = '请填写模型名';
@@ -707,6 +906,12 @@ export function getAiConfigStatus(config = getAiConfig()) {
       providerId,
       model
     };
+  }
+
+  // 虚拟服务商（Teaven Cloud / 宿主 AI）无 baseUrl/Key 要求，选中模型即为就绪。
+  // 登录态 / 宿主能力检查放在 AI 执行入口，保持 AI_CONFIG 不依赖外部模块。
+  if (providerId === 'teaven-cloud' || providerId === 'host-ai') {
+    return { ready: true, code: AI_CONFIG_STATUS.READY, message: '', providerId, model };
   }
 
   const issue = getAiBaseUrlIssue(config.baseUrl);

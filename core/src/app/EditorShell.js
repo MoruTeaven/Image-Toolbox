@@ -325,6 +325,11 @@ class EditorShell {
    * @param {() => void} handlers.onZoomOut
    * @param {() => void} handlers.onZoomReset
    * @param {(e: KeyboardEvent) => void} handlers.onKeyDown 未被内部消化的按键
+   * @param {(e: KeyboardEvent) => void} handlers.onKeyUp 按键释放（空格平移用）
+   * @param {() => void} handlers.onWindowBlur 窗口失焦（避免空格状态卡住）
+   * @param {(e: MouseEvent) => void} handlers.onCanvasMouseDown 画布区鼠标按下（捕获阶段，空格平移用）
+   * @param {(e: MouseEvent) => void} handlers.onCanvasMouseMove 文档级鼠标移动（捕获阶段）
+   * @param {(e: MouseEvent) => void} handlers.onCanvasMouseUp 文档级鼠标抬起（捕获阶段）
    * @param {(delta: number, pointer: object) => void} handlers.onWheelZoom
    * @returns {object} 解绑句柄，传给 unbindGlobalEvents
    */
@@ -379,6 +384,16 @@ class EditorShell {
     };
 
     const onKeyDown = (e) => handlers.onKeyDown?.(e);
+    const onKeyUp = (e) => handlers.onKeyUp?.(e);
+    const onWindowBlur = () => handlers.onWindowBlur?.();
+
+    // 空格平移：mousedown 绑在画布区祖先的**捕获阶段**，先于 Fabric 的
+    // upperCanvasEl 监听器执行，这样按住空格时绘制/选择工具不会误响应。
+    // mousemove/mouseup 绑在 document 捕获阶段，保证拖出画布仍能继续平移。
+    const canvasArea = this.el(ELEMENT_IDS.CANVAS_AREA);
+    const onCanvasMouseDown = (e) => handlers.onCanvasMouseDown?.(e);
+    const onCanvasMouseMove = (e) => handlers.onCanvasMouseMove?.(e);
+    const onCanvasMouseUp = (e) => handlers.onCanvasMouseUp?.(e);
 
     const onWheel = (e) => {
       e.preventDefault();
@@ -415,12 +430,17 @@ class EditorShell {
     port?.onDocument?.('drop', onDrop);
     port?.onDocument?.('paste', onPaste);
     port?.onDocument?.('keydown', onKeyDown);
+    port?.onDocument?.('keyup', onKeyUp);
+    port?.onWindow?.('blur', onWindowBlur);
+    port?.onDocument?.('mousemove', onCanvasMouseMove, true);
+    port?.onDocument?.('mouseup', onCanvasMouseUp, true);
 
-    const canvasArea = this.el(ELEMENT_IDS.CANVAS_AREA);
+    port?.onElement?.(canvasArea, 'mousedown', onCanvasMouseDown, true);
     port?.onElement?.(canvasArea, 'wheel', onWheel, { passive: false });
 
     this._bound = {
-      onDragOver, onDrop, onPaste, onKeyDown, onWheel,
+      onDragOver, onDrop, onPaste, onKeyDown, onKeyUp, onWindowBlur,
+      onCanvasMouseDown, onCanvasMouseMove, onCanvasMouseUp, onWheel,
       onWelcomeClick, onWelcomeDropClick,
       onZoomInClick, onZoomOutClick, onZoomValueClick,
       welcomeBtn, welcomeDrop, zoomIn, zoomOut, zoomValue, canvasArea
@@ -441,7 +461,12 @@ class EditorShell {
     port?.offDocument?.('drop', b.onDrop);
     port?.offDocument?.('paste', b.onPaste);
     port?.offDocument?.('keydown', b.onKeyDown);
+    port?.offDocument?.('keyup', b.onKeyUp);
+    port?.offWindow?.('blur', b.onWindowBlur);
+    port?.offDocument?.('mousemove', b.onCanvasMouseMove, true);
+    port?.offDocument?.('mouseup', b.onCanvasMouseUp, true);
 
+    port?.offElement?.(b.canvasArea, 'mousedown', b.onCanvasMouseDown, true);
     port?.offElement?.(b.welcomeBtn, 'click', b.onWelcomeClick);
     port?.offElement?.(b.welcomeDrop, 'click', b.onWelcomeDropClick);
     port?.offElement?.(b.zoomIn, 'click', b.onZoomInClick);

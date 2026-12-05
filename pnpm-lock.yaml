@@ -12,8 +12,11 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
       '@moruteaven/identity-sdk':
-        specifier: 0.3.4
-        version: 0.3.4
+        specifier: 0.7.0-dev.0
+        version: 0.7.0-dev.0
+      '@tanstack/query-core':
+        specifier: ^5.108.4
+        version: 5.108.4
       ag-psd:
         specifier: ^31.0.3
         version: 31.0.3
@@ -272,12 +275,15 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@moruteaven/identity-sdk@0.3.4':
-    resolution: {integrity: sha512-3qGoaUv72lA7H6tewsblYmdAyP4V0WlflfrFGr7H1NGXr42pHCfw8Se72kFOdcdqWr4h8MBh/LkFj/9MawBadw==, tarball: https://packages.aliyun.com/631c7575050e9c4a07a99328/npm/Teaven-Identity/@moruteaven/identity-sdk/-/@moruteaven/identity-sdk-0.3.4.tgz}
+  '@moruteaven/identity-sdk@0.7.0-dev.0':
+    resolution: {integrity: sha512-yEtuW/m0vBtO2JYpqNRSU6lO3jk2gGlvTNliVlhu6Qj3UPFRpGdEH3DAwS7hUBJoK03xM3M6rRFq77zaKMgt7w==, tarball: https://packages.aliyun.com/631c7575050e9c4a07a99328/npm/Teaven-Identity/@moruteaven/identity-sdk/-/@moruteaven/identity-sdk-0.7.0-dev.0.tgz}
     engines: {node: '>=18'}
 
   '@nodable/entities@3.1.0':
     resolution: {integrity: sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ==}
+
+  '@tanstack/query-core@5.108.4':
+    resolution: {integrity: sha512-2Ks5dlLWz4eXJrthOyG0qW3SLt3xx0RrQmAmN0rnmogiaaOYuWiAe6HAm9KE2b2v8nig+vraNz8fsfZ6fF6zFg==}
 
   '@types/esrecurse@4.3.1':
     resolution: {integrity: sha512-xJBAbDifo5hpffDBuHl0Y8ywswbiAp/Wi7Y/GtAgSlZyIABppyurxVueOPE8LUQOxdlgi6Zqce7uoEpqNTeiUw==}
@@ -702,9 +708,11 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@moruteaven/identity-sdk@0.3.4': {}
+  '@moruteaven/identity-sdk@0.7.0-dev.0': {}
 
   '@nodable/entities@3.1.0': {}
+
+  '@tanstack/query-core@5.108.4': {}
 
   '@types/esrecurse@4.3.1': {}
 

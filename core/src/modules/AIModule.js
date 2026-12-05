@@ -2,7 +2,10 @@ import BaseModule from './BaseModule.js';
 import eventBus from '../EventBus.js';
 import { listAiCapabilities, getAiCapability, AI_PROVIDER_IDS, listVisiblePromptPresets, getAiPromptPreset } from '../ai/AI_PROVIDERS.js';
 import { requestInstruction } from '../ai/OpenAiCompatProvider.js';
-import { getAiConfig, getAiConfigStatus, setAiConfigField, AI_CONFIG_LIMITS, listProviders, getActiveSelection, setActiveSelection } from '../ai/AI_CONFIG.js';
+import { requestTeavenInstruction, TEAVEN_CLOUD_PROVIDER_ID } from '../ai/TeavenCloudProvider.js';
+import { requestHostInstruction, HOST_AI_PROVIDER_ID } from '../ai/HostAiProvider.js';
+import { getSharedIdentity } from '../identity/IdentityClient.js';
+import { getAiConfig, getAiConfigStatus, setAiConfigField, AI_CONFIG_LIMITS, listProviders, getModelAlias, getActiveSelection, setActiveSelection } from '../ai/AI_CONFIG.js';
 import { parseInstruction, describeActions, applyActionsToImage } from '../ai/AI_INSTRUCTION.js';
 import { FILTER_PRESETS, setFilter, applyFilterPreset } from '../utils/filters.js';
 import { createCanvas2D } from '../ports/CanvasPort.js';
@@ -207,8 +210,9 @@ class AIModule extends BaseModule {
    * @returns {string}
    */
   getPropertyPanelHTML() {
-    // 网页版不开放自定义服务商（CORS + Key 安全），面板只给说明。
-    if (this._isWebPlatform()) {
+    // 网页版不开放自定义服务商（CORS + Key 安全），但 Teaven AI 走后端中转
+    // 没有跨域问题：网页版选中它时照常渲染提示词面板，其余情况只给说明。
+    if (this._isWebPlatform() && getActiveSelection().providerId !== TEAVEN_CLOUD_PROVIDER_ID) {
       return `
         <div class="property-section-title">AI 修图</div>
         <div class="ai-note ai-note--warn">网页版不支持配置第三方 AI 服务商。</div>
@@ -283,9 +287,16 @@ class AIModule extends BaseModule {
     const status = getAiConfigStatus();
     const config = getAiConfig();
     const draft = config.draft || '';
+    const selectedProviderId = getActiveSelection().providerId;
+    const isTeavenCloud = selectedProviderId === TEAVEN_CLOUD_PROVIDER_ID;
+    const isHostAi = selectedProviderId === HOST_AI_PROVIDER_ID;
 
     const statusLine = status.ready
-      ? `<div class="ai-note ai-note--muted">服务商：${this._escapeHtml(config.model || '')}（仅发送压缩预览图，原图不上传）</div>`
+      ? isTeavenCloud
+        ? '<div class="ai-note ai-note--muted">Teaven AI · 登录使用，按次消耗积分（仅发送压缩预览图，原图不上传）</div>'
+        : isHostAi
+          ? `<div class="ai-note ai-note--muted">${this._escapeHtml((listProviders().find((p) => p.id === HOST_AI_PROVIDER_ID) || {}).label || '宿主 AI')} · 免配置，直接调用宿主内置模型（仅发送压缩预览图，原图不上传）</div>`
+          : `<div class="ai-note ai-note--muted">服务商：${this._escapeHtml(getModelAlias(selectedProviderId, config.model))}（仅发送压缩预览图，原图不上传）</div>`
       : `
         <div class="ai-note ai-note--warn ai-note--action">
           <span>${this._escapeHtml(status.message)}</span>
@@ -316,10 +327,15 @@ class AIModule extends BaseModule {
         <select class="property-select" data-module-prop="${capability.id}:model">
           ${providers.map((provider) => `
             <optgroup label="${this._escapeHtml(provider.label || '未命名服务商')}">
-              ${provider.models.map((model) => `
+              ${provider.models.map((model) => {
+                // 展示别名（如 auto→自动、用户自定义别名），value 仍是真实模型名，
+                // 执行请求用的始终是真实名，别名不进入网络调用。
+                const alias = getModelAlias(provider.id, model);
+                return `
                 <option value="${provider.id}|${this._escapeHtml(model)}"
-                  ${provider.id === selection.providerId && model === selection.model ? 'selected' : ''}>${this._escapeHtml(model)}</option>
-              `).join('')}
+                  ${provider.id === selection.providerId && model === selection.model ? 'selected' : ''}>${this._escapeHtml(alias)}</option>
+              `;
+              }).join('')}
             </optgroup>
           `).join('')}
         </select>
@@ -465,6 +481,16 @@ class AIModule extends BaseModule {
       return;
     }
 
+    // Teaven Cloud 走后端中转，执行前先校验登录态（AI_CONFIG 不依赖 IdentityClient，
+    // 登录检查统一放在这个执行入口）。宿主 AI 免登录，直接走宿主能力域。
+    const selectedProviderId = getActiveSelection().providerId;
+    const isTeavenCloud = selectedProviderId === TEAVEN_CLOUD_PROVIDER_ID;
+    const isHostAi = selectedProviderId === HOST_AI_PROVIDER_ID;
+    if (isTeavenCloud && !getSharedIdentity().isAuthenticated()) {
+      eventBus.emit('toast:show', { message: '请先登录账号后使用 AI 修图，登录用户每天有 7 积分免费额度', type: 'error' });
+      return;
+    }
+
     // 发给模型的只是供理解画面的缩略图，不是原图
     const preview = this._createPreviewDataUrl(element);
     if (!preview) {
@@ -478,7 +504,29 @@ class AIModule extends BaseModule {
     eventBus.emit('toast:show', { message: 'AI 正在理解提示词…', type: 'info' });
 
     try {
-      const { text } = await requestInstruction({ prompt, imageDataUrl: preview });
+      // 三条链路共存：Teaven Cloud 走后端中转（登录 + 积分）、宿主 AI 走
+      // 宿主内置模型（免 Key）、BYOK 走用户配置的 OpenAI 兼容直连。
+      let text;
+      if (isTeavenCloud) {
+        const result = await requestTeavenInstruction({
+          prompt,
+          imageDataUrl: preview,
+          systemPrompt: getAiConfig().systemPrompt
+        });
+        text = result.text;
+      } else if (isHostAi) {
+        const result = await requestHostInstruction({
+          host: this._host,
+          prompt,
+          imageDataUrl: preview,
+          systemPrompt: getAiConfig().systemPrompt,
+          model: getAiConfig().model
+        });
+        text = result.text;
+      } else {
+        const result = await requestInstruction({ prompt, imageDataUrl: preview });
+        text = result.text;
+      }
       const instruction = parseInstruction(text);
 
       if (instruction.actions.length === 0) {

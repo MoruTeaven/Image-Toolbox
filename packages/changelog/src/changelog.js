@@ -50,7 +50,7 @@
  * 修改此处即代表发版意图，其余引用点由构建期校验强制同步。
  * @type {string}
  */
-export const APP_VERSION = '3.0.1-dev';
+export const APP_VERSION = '3.1';
 
 /**
  * 版本记录条目结构
@@ -68,15 +68,37 @@ export const APP_VERSION = '3.0.1-dev';
  */
 export const CHANGELOG = [
   {
-    version: '3.0.1-dev',
-    date: '2026-11-10',
+    version: '3.1',
+    date: '2026-12-01',
     changes: {
       added: [
-        { text: '新增登录后的用户协议确认：使用登录与在线服务前需先阅读并同意用户协议，不同意或暂不确认不影响本地编辑', platforms: null },
-        { text: '用户协议更新后会提示重新阅读并确认', platforms: null }
+        { text: '新增积分页面，可查看余额、每日免费额度、加量包和积分流水', platforms: null },
+        { text: 'AI 修图新增内置模型，uTools / ZTools 无需配置即可使用', platforms: null },
+        { text: '新增模型别名，自动模型显示为「自动」，自定义模型可设置显示名', platforms: null },
+        { text: '新增 Ctrl+B 打开或收起左侧工具栏', platforms: null },
+        { text: '新增按住空格拖动平移画布', platforms: null }
       ],
       fixed: [
-        { text: '修复保存或复制图片后分辨率与原图不一致的问题', platforms: null }
+        { text: '修复点击「复制到剪贴板」提示成功却粘贴不出图片的问题', platforms: null }
+      ],
+      improved: [
+        { text: '邮箱登录改用 7 位验证码，无需再从链接里复制长串字符', platforms: null },
+        { text: '优化 AI 配置页布局，状态与配置更清晰', platforms: null }
+      ],
+      adjusted: [],
+      removed: []
+    }
+  },
+  {
+    version: '3.0.1',
+    date: '2026-11-25',
+    changes: {
+      added: [
+        { text: '新增账号自动登录：打开插件自动恢复登录状态，登录过期自动续期，网络不稳时不再被误登出', platforms: null }
+      ],
+      fixed: [
+        { text: '修复保存或复制图片后分辨率与原图不一致的问题', platforms: null },
+        { text: '修复画笔光标跟随有时不显示、绘制及缩放后不跟随的问题，光标改为单个圆圈', platforms: null }
       ],
       improved: [],
       adjusted: [],

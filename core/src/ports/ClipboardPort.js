@@ -48,16 +48,28 @@ const _navigatorClipboard = () => getDomPort()?.getNavigator?.()?.clipboard ?? n
  * @returns {Promise<boolean>}
  */
 export async function writeImage(dataURL) {
-  if (!dataURL) return false;
+  // 空画布 / 导出失败时 fabric 会产出 `data:,` 或 `data:image/png;base64,`
+  // 这类没有payload的 dataURL。它们不是有效图片：写进剪贴板不会报错，
+  // 但粘贴时什么都没有，表现为「提示成功但粘贴不出来」。在入口处直接挡住。
+  if (!isValidImageDataURL(dataURL)) {
+    return false;
+  }
 
   if (_impl?.writeImage) {
     return !!await _impl.writeImage(dataURL);
   }
 
-  // 宿主原生剪贴板
+  // 宿主原生剪贴板。copyImage 会如实回传 preload 的执行结果，
+  // 失败时继续往浏览器原生路径降级，而不是直接报成功。
   if (typeof _hostAdapter?.copyImage === 'function') {
-    const ok = await _hostAdapter.copyImage(dataURL);
-    if (ok) return true;
+    try {
+      const ok = await _hostAdapter.copyImage(dataURL);
+      if (ok) {
+        return true;
+      }
+    } catch (e) {
+      console.warn('[ClipboardPort] 宿主写入图片失败，降级到浏览器 API:', e);
+    }
   }
 
   // Web 端：ClipboardItem（Chromium 系）
@@ -67,12 +79,31 @@ export async function writeImage(dataURL) {
   try {
     const response = await fetch(dataURL);
     const blob = await response.blob();
+    // fetch 对 `data:,` 返回 text/plain 的空 blob；即使过了上面的检查也再兜一层，
+    // 确保只有真正的图片 blob 才进入剪贴板。
+    if (!blob || !blob.type?.startsWith('image/') || blob.size === 0) {
+      return false;
+    }
     await clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
     return true;
   } catch (e) {
     console.error('[ClipboardPort] 写入图片失败:', e);
     return false;
   }
+}
+
+/**
+ * 判断是否为「带真实 payload」的图片 dataURL。
+ * @param {unknown} dataURL
+ * @returns {boolean}
+ */
+function isValidImageDataURL(dataURL) {
+  if (typeof dataURL !== 'string') return false;
+  const match = /^data:image\/([^;,]+);base64,(.+)$/i.exec(dataURL);
+  if (!match) return false;
+  // base64 payload 至少要有实际内容（一个最小 1x1 PNG 也有几十字符），
+  // 只有分号没有 payload 的视为空数据。
+  return match[2].length > 8;
 }
 
 /**

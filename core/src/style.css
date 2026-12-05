@@ -651,6 +651,11 @@ html, body {
   opacity: 0.7;
 }
 
+.account-page__hint--error {
+  opacity: 1;
+  color: var(--color-danger);
+}
+
 .account-card__value {
   margin-top: 5px;
   font-size: 16px;
@@ -787,6 +792,60 @@ html, body {
   color: #ffffff;
 }
 
+/* ── AI 配置页：状态头图 ── */
+.account-card--ai-status {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.account-card--ai-ready {
+  border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
+}
+.ai-status-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ai-status-hero__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-accent) 13%, transparent);
+  color: var(--color-accent);
+}
+.ai-status-hero__icon svg {
+  width: 21px;
+  height: 21px;
+}
+.ai-status-hero__title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+.ai-status-hero__body .account-page__theme-row {
+  margin-top: 6px;
+}
+.ai-status-hero__desc {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ai-status-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 12px;
+  /* 抵消父卡片的 12px gap：按钮区上方只留 padding-top 的 12px */
+  margin-top: -12px;
+}
+
 /* ── 设置页 AI 配置状态徽标 ── */
 .account-page__ai-status {
   display: inline-flex;
@@ -811,9 +870,9 @@ html, body {
   color: var(--color-danger);
 }
 
-/* 「未配置」的具体原因：徽标只说结论，这一行说还差什么 */
+/* 「未配置」的具体原因：徽标只说结论，这一行说还差什么。
+   间距由所在容器的 gap 控制，这里不另设 margin。 */
 .ai-config-status-reason {
-  margin: 8px 0 0;
   color: var(--color-warning);
   font-size: 12px;
   line-height: 1.5;
@@ -876,13 +935,39 @@ html, body {
 .account-card--ai-note p {
   line-height: 1.7;
 }
+.ai-note-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ai-note-head__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 9px;
+  background: var(--bg-hover);
+  color: var(--color-text-secondary);
+}
+.ai-note-head__icon svg {
+  width: 17px;
+  height: 17px;
+}
 
-/* ── AI 配置页：提供商主从布局 ── */
+/* ── AI 配置页：提供商主从布局 ──
+   本区块不是 .account-card，会打破「相邻卡片 +14px」的规则，
+   故显式补上与上下区块一致的 14px 间距。 */
 .ai-config-split {
   display: grid;
   grid-template-columns: minmax(177px, 220px) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
+  margin-top: 14px;
+}
+.ai-config-split + .account-card {
+  margin-top: 14px;
 }
 
 .ai-config-side {
@@ -939,11 +1024,22 @@ html, body {
   font-size: 11px;
 }
 
-.ai-provider-item--in-use .ai-provider-item__name::after {
-  content: " ●";
-  color: var(--bg-active);
-  font-size: 9px;
+.ai-provider-item__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-accent);
+  font-size: 10px;
+  font-weight: 600;
   vertical-align: middle;
+}
+.ai-provider-item__badge svg {
+  width: 10px;
+  height: 10px;
 }
 
 /* 缺服务地址的提供商：光看「N 个模型」看不出它其实用不了 */
@@ -1016,15 +1112,30 @@ html, body {
 .ai-config-detail__head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .ai-config-detail__name {
   flex: 1 1 auto;
   min-width: 0;
   margin-top: 0;
-  font-size: 14px;
-  font-weight: 500;
+  padding: 6px 8px;
+  font-size: 15px;
+  font-weight: 600;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.ai-config-detail__name:hover {
+  border-color: var(--color-border);
+}
+
+.ai-config-detail__name:focus {
+  border-color: var(--color-accent);
+  background: var(--bg-window);
 }
 
 .ai-config-field {
@@ -1063,8 +1174,8 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 4px;
-  border-top: 1px dashed var(--color-border);
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
 }
 
 .ai-config-models__head {
@@ -1076,6 +1187,7 @@ html, body {
 .ai-config-add-model {
   display: flex;
   gap: 8px;
+  margin-top: 2px;
 }
 
 .ai-config-add-model .account-page__ai-input {
@@ -1084,63 +1196,194 @@ html, body {
   margin-top: 0;
 }
 
+.ai-config-add-model .account-page__btn {
+  flex: 0 0 auto;
+}
+
 @media (max-width: 777px) {
   .ai-config-split {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-.ai-model-row {
+.ai-model-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 6px;
   margin-top: 8px;
 }
 
-.ai-model-chip {
-  display: inline-flex;
+/* 单个模型：左侧点选区（圆点 + 名称 + 真实名），右侧别名输入与删除 */
+.ai-model-row {
+  display: flex;
   align-items: center;
-  overflow: hidden;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  background: var(--bg-window);
   border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--bg-card);
+  border-radius: 10px;
+  transition: border-color 0.15s, background 0.15s;
 }
 
-.ai-model-chip--active {
-  border-color: var(--bg-active);
-  background: var(--bg-active);
+.ai-model-row:hover {
+  border-color: var(--scrollbar-thumb, var(--color-border));
 }
 
-.ai-model-chip__pick {
-  padding: 4px 10px;
+.ai-model-row--active {
+  border-color: var(--color-accent);
+  background: var(--bg-hover);
+}
+
+.ai-model-row__pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
   background: transparent;
-  color: var(--color-text-secondary);
   border: none;
+  color: var(--color-text);
   font-size: 12px;
+  text-align: left;
   cursor: pointer;
 }
 
-.ai-model-chip--active .ai-model-chip__pick {
-  color: #ffffff;
+.ai-model-row__dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-border);
+  background: transparent;
+  transition: border-color 0.15s, background 0.15s;
 }
 
-.ai-model-chip__remove {
+.ai-model-row--active .ai-model-row__dot {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.ai-model-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.ai-model-row__alias,
+.ai-model-row__real {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-model-row__alias {
+  font-weight: 500;
+}
+
+.ai-model-row__real {
+  font-size: 10px;
+  color: var(--color-text-secondary);
+  opacity: 0.8;
+}
+
+.ai-model-row__alias-input {
+  flex: 0 0 auto;
+  width: 92px;
   padding: 4px 8px;
+  background: var(--bg-card);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  font-size: 11px;
+  font-family: inherit;
+  outline: none;
+}
+
+.ai-model-row__alias-input::placeholder {
+  color: var(--color-text-secondary);
+  opacity: 0.6;
+}
+
+.ai-model-row__alias-input:focus {
+  border-color: var(--color-accent);
+}
+
+.ai-model-row__remove {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   background: transparent;
   color: var(--color-text-secondary);
   border: none;
-  border-left: 1px solid var(--color-border);
-  font-size: 12px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1;
   cursor: pointer;
 }
 
-.ai-model-chip--active .ai-model-chip__remove {
-  color: rgba(255, 255, 255, 0.85);
-  border-left-color: rgba(255, 255, 255, 0.3);
+.ai-model-row__remove:hover {
+  color: var(--color-danger);
+  background: var(--bg-hover);
 }
 
-.ai-model-chip__remove:hover {
+.ai-model-empty {
+  padding: 10px 2px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+/* 服务商详情卡片头部：图标徽章 + 可编辑名称 + 图标删除按钮 */
+.ai-config-detail__badge {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-accent);
+  background: var(--bg-window);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+}
+
+.ai-config-detail__badge svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ai-config-detail__remove {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.ai-config-detail__remove svg {
+  width: 15px;
+  height: 15px;
+}
+
+.ai-config-detail__remove:hover {
   color: var(--color-danger);
+  border-color: var(--color-danger);
+  background: var(--bg-hover);
 }
 
 .account-about {
@@ -4063,6 +4306,446 @@ html, body {
   display: none;
 }
 
+
+/* ========== 账户中心 · 积分 ========== */
+/* 统一用 gap 管卡片间距，新增/隐藏卡片都不会出现间距错乱（骨架屏共用） */
+.account-credits {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+/* 两个积分池并列：每日额度池（当日有效）+ 加量包池（永久有效） */
+.account-pools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.account-pool {
+  min-width: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: 0 8px 24px rgba(25, 42, 46, 0.06);
+  display: flex;
+  flex-direction: column;
+}
+.account-pool--daily {
+  border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--color-accent) 10%, var(--bg-card)) 0%,
+    var(--bg-card) 62%);
+}
+.account-pool__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.account-pool__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  color: var(--color-accent);
+}
+.account-pool__icon svg {
+  width: 15px;
+  height: 15px;
+}
+.account-pool--balance .account-pool__icon {
+  background: var(--bg-hover);
+  color: var(--color-text-secondary);
+}
+.account-pool__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.account-pool__value {
+  margin-top: 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.account-pool__value strong {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.05;
+  color: var(--color-accent);
+}
+.account-pool--balance .account-pool__value strong {
+  color: var(--color-text);
+}
+.account-pool__of {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.account-daily__dots {
+  display: flex;
+  gap: 5px;
+  margin-top: 12px;
+}
+.account-daily__dot {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-text) 14%, transparent);
+}
+.account-daily__dot--on {
+  background: var(--color-accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-accent) 50%, transparent);
+}
+.account-pack-list {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 108px;
+  overflow-y: auto;
+}
+.account-pack-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--bg-hover);
+  font-size: 11px;
+}
+.account-pack-row__amount {
+  font-weight: 700;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+.account-pack-row__expiry {
+  color: var(--color-text-secondary);
+}
+.account-pack-row__expiry--soon {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+.account-pool__foot {
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+.account-pool__hint-icon {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 2px;
+  opacity: 0.75;
+}
+.account-pool__hint-icon svg {
+  width: 12px;
+  height: 12px;
+}
+.account-pool--exhausted .account-pool__value strong {
+  color: var(--color-warning);
+}
+.account-pool--exhausted .account-pool__foot {
+  color: var(--color-warning);
+}
+.account-credits__stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.account-credits__stat {
+  background: var(--bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.account-credits__stat-label {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.account-credits__stat-value {
+  font-size: 20px;
+  font-weight: 700;
+}
+/* 数字后跟硬币图标，明确这是积分而不是人民币 */
+.credit-inline-icon {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -0.15em;
+  width: 1em;
+  height: 1em;
+  margin-left: 3px;
+  color: var(--color-text-secondary);
+  opacity: 0.8;
+}
+.credit-inline-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.account-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.account-credits__empty {
+  margin-top: 12px;
+  padding: 24px 0;
+  text-align: center;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.account-credits__tx {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+.account-credits__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.account-credits__table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+.account-credits__table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+.account-credits__delta {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.account-credits__delta--up {
+  color: var(--color-accent);
+}
+.account-credits__delta--down {
+  color: var(--color-warning);
+}
+.account-credits__time {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.account-credits__more {
+  margin-top: 12px;
+  display: flex;
+  justify-content: center;
+}
+
+/* 积分加载骨架屏 */
+.account-skeleton__bar,
+.account-skeleton__dots i {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--color-text) 8%, transparent) 25%,
+    color-mix(in srgb, var(--color-text) 16%, transparent) 50%,
+    color-mix(in srgb, var(--color-text) 8%, transparent) 75%);
+  background-size: 200% 100%;
+  animation: account-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.account-skeleton__bar {
+  height: 12px;
+  margin-top: 10px;
+}
+.account-pool .account-skeleton__bar:nth-child(2) {
+  height: 30px;
+  width: 55% !important;
+}
+.account-skeleton__dots {
+  display: flex;
+  gap: 7px;
+  margin-top: 12px;
+}
+.account-skeleton__dots i {
+  flex: 1;
+  height: 7px;
+  border-radius: 4px;
+}
+.account-skeleton__rows {
+  margin-top: 12px;
+}
+.account-skeleton__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.account-skeleton__row:last-child {
+  border-bottom: none;
+}
+.account-skeleton__row .account-skeleton__bar {
+  margin-top: 0;
+}
+@keyframes account-skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   AI 配置页 · 简洁状态卡
+   保留原卡片底色，仅在头部做轻量排版：图标 + 标题 + 状态徽标，
+   就绪时补一行当前模型。所有颜色走 CSS 变量，深浅主题自适应。
+   ═══════════════════════════════════════════════════════════ */
+
+.status-card__head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.status-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-accent) 13%, transparent);
+  color: var(--color-accent);
+}
+.status-card__icon svg {
+  width: 18px;
+  height: 18px;
+}
+.status-card__titles {
+  min-width: 0;
+}
+.status-card__title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+.status-card__sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 5px;
+}
+.status-card__model {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+/* 子元素间距统一由父卡片 gap 控制，避免 margin 与 gap 叠加导致忽大忽小；
+   按钮区自身的 -12px margin 用于抵消 gap，故排除 */
+.account-card--ai-status > :not(.ai-status-actions) {
+  margin-top: 0;
+}
+.status-card__desc {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ai-status-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-status-actions button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 服务商侧栏：标题 / 快捷按钮里的图标 */
+.ai-config-side__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-config-side__head svg {
+  width: 13px;
+  height: 13px;
+  color: var(--color-accent);
+}
+.ai-config-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ai-config-preset svg {
+  width: 11px;
+  height: 11px;
+}
+.ai-config-side__add > .account-page__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.ai-config-side__add > .account-page__btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 服务商列表项：状态点 + 顶行 */
+.ai-provider-item__top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ai-provider-item__dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: var(--color-text-secondary);
+  opacity: 0.5;
+}
+.ai-provider-item__dot--live {
+  background: var(--color-accent);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+.ai-provider-item__dot--warn {
+  background: var(--color-warning);
+  opacity: 1;
+}
+.ai-provider-item__name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-provider-item__badge {
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+/* 系统提示词卡：计数 */
+.ai-prompt__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ai-prompt__counter {
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: nowrap;
+}
+
 /* ── 用户协议授权模态框 ── */
 
 .agreement-modal {
@@ -4264,35 +4947,4 @@ html, body {
 .agreement-modal__btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-/* 「暂不」贴右：它是主流程的退出阀，不该和破坏性操作挤在一起造成误点 */
-.agreement-modal__btn[data-role="defer"] {
-  margin-left: auto;
-}
-
-.agreement-modal__btn--primary {
-  background: var(--bg-active);
-  border-color: var(--bg-active);
-  color: #ffffff;
-}
-
-.agreement-modal__btn--primary:hover:not(:disabled) {
-  opacity: 0.88;
-  background: var(--bg-active);
-}
-
-.agreement-modal__btn--ghost {
-  background: transparent;
-  color: var(--color-text-secondary);
-}
-
-.agreement-modal__btn--ghost:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--color-text);
-}
-
-.agreement-modal__notice[hidden],
-.agreement-modal__error[hidden] {
-  display: none;
 }

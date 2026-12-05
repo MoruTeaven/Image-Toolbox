@@ -295,6 +295,27 @@ class CanvasManager {
     this.setZoom(1);
   }
 
+  /**
+   * 以屏幕像素为单位平移视口（按住空格拖动）。
+   * viewportTransform[4]/[5] 本身就是屏幕像素位移，直接叠加 dx/dy 即可，
+   * 不受当前缩放倍数影响（放大后拖动一像素仍是一像素）。
+   * @param {number} dx - 水平位移（屏幕像素，向右为正）
+   * @param {number} dy - 垂直位移（屏幕像素，向下为正）
+   */
+  panByScreenDelta(dx, dy) {
+    const canvas = this.canvas;
+    if (!canvas || (!dx && !dy)) {
+      return;
+    }
+    const vpt = canvas.viewportTransform;
+    if (!vpt) {
+      return;
+    }
+    vpt[4] += dx;
+    vpt[5] += dy;
+    canvas.renderAll();
+  }
+
   // ── 物件管理 ──
 
   addObject(obj) {
