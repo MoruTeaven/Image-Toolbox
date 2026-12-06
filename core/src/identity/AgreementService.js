@@ -56,6 +56,12 @@ async function _safe(fn) {
     const value = await fn();
     return value === undefined ? null : value;
   } catch (error) {
+    // 401 是「未登录 / token 失效」的预期响应，不是「接口不可用」。
+    // 静默降级交给 Gate 用本地缓存判定，避免误导排障日志（图箱未登录时
+    // 启动仍会打一条「协议接口不可用，转入降级判定: Missing token」）。
+    if (error?.status === 401) {
+      return null;
+    }
     console.warn('[AgreementService] 协议接口不可用，转入降级判定:', error?.message || error?.code || error);
     return null;
   }
@@ -90,6 +96,24 @@ class AgreementService {
   /** 最近一次判定结果（未跑过判定时为 null）。 */
   getState() {
     return this._state;
+  }
+
+  /**
+   * 客户端是否处于「确定未登录」状态（无 access token）。
+   *
+   * 只有客户端显式实现了 `getAccessToken()` 且返回空时才判定为未登录，
+   * 此时 mine 接口（按用户查确认记录）必然返回 401，直接跳过不发请求。
+   * 未提供该方法的客户端（测试替身 / 其它实现）维持原行为照常请求，避免
+   * 误伤那些用 cookie 等方式鉴权、不暴露 token 的实现。
+   *
+   * @param {object|null} client IdentityClient / UnifiedAgreementClient
+   * @returns {boolean}
+   */
+  _hasNoToken(client) {
+    if (!client || typeof client.getAccessToken !== 'function') {
+      return false;
+    }
+    return !client.getAccessToken();
   }
 
   /**
@@ -158,11 +182,17 @@ class AgreementService {
 
       const local = this._buildLocal();
 
+      // 未登录时跳过按用户查询的 mine 接口：它们必然返回 401 Missing token，
+      // 既产生无效网络请求又被 _safe 打成误导性的「接口不可用」告警。
+      // latest 接口是公开的，照常查（在线版本判定不需要登录）。
+      const imageMineDisabled = this._hasNoToken(this._identity);
+      const unifiedMineDisabled = this._hasNoToken(this._unified);
+
       const [latestImage, mineImage, latestUnified, mineUnified] = await Promise.all([
         _safe(() => this._identity?.fetchLatestAgreement?.(IMAGE_TYPE)),
-        _safe(() => this._identity?.getMyAgreement?.(IMAGE_TYPE)),
+        imageMineDisabled ? null : _safe(() => this._identity?.getMyAgreement?.(IMAGE_TYPE)),
         _safe(() => this._unified?.fetchLatestAgreement?.(UNIFIED_TYPE)),
-        _safe(() => this._unified?.getMyAgreement?.(UNIFIED_TYPE))
+        unifiedMineDisabled ? null : _safe(() => this._unified?.getMyAgreement?.(UNIFIED_TYPE))
       ]);
 
       const items = [
@@ -215,12 +245,14 @@ class AgreementService {
   async refreshOne(type) {
     const local = this._buildLocal();
     const isImage = type === IMAGE_TYPE;
+    const client = isImage ? this._identity : this._unified;
+    const mineDisabled = this._hasNoToken(client);
 
     const [latest, mine] = await Promise.all([
       _safe(() => (isImage
         ? this._identity?.fetchLatestAgreement?.(type)
         : this._unified?.fetchLatestAgreement?.(type))),
-      _safe(() => (isImage
+      mineDisabled ? null : _safe(() => (isImage
         ? this._identity?.getMyAgreement?.(type)
         : this._unified?.getMyAgreement?.(type)))
     ]);

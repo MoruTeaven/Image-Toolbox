@@ -222,6 +222,12 @@ class UnifiedAgreementClient {
    * @returns {Promise<object>} { accepted, acceptedVersion, firstAcceptedAt, lastAcceptedAt, acceptCount }
    */
   async getMyAgreement(type = 'unified_account_agreement') {
+    // 无 token 时 /agreements/me 必然返回 401 Missing token。
+    // 未登录不发这个请求：既省一次无效网络往返，也避免后端 401 噪声。
+    // 返回 null 表示「查不到服务端记录」，由 AgreementGate 走降级判定。
+    if (!this.getAccessToken()) {
+      return null;
+    }
     const data = await this._request(`/agreements/me?type=${encodeURIComponent(type)}`, { auth: true });
     return _normalizeMine(data);
   }

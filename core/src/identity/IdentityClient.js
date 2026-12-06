@@ -610,6 +610,11 @@ class IdentityClient {
    * @returns {Promise<{accepted:boolean, acceptedVersion:string|null, firstAcceptedAt:string|null, lastAcceptedAt:string|null, acceptCount:number}>}
    */
   async getMyAgreement(type = 'image_toolbox_agreement') {
+    // 无 token 时 /api/me/agreements 必然返回 401；未登录不发请求。
+    // 返回 null 让 AgreementGate 走「查不到服务端记录」的降级判定分支。
+    if (!this.getAccessToken()) {
+      return null;
+    }
     const data = await this._apiFetch(`/api/me/agreements?type=${encodeURIComponent(type)}`);
     const source = data && typeof data === 'object' ? data : {};
     const acceptedVersion = source.acceptedVersion || source.agreementVersion || null;

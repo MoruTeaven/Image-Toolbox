@@ -447,6 +447,23 @@ async function assertUploadContract() {
   } finally {
     mock3.restore();
   }
+
+  // C4. 未登录（无 token）→ 不发 /api/me/agreements，直接返回 null
+  const identityNoToken = new IdentityClient();
+  await identityNoToken.init();
+  const noTokenCalls = [];
+  const mock4 = installFetchMock((record) => {
+    noTokenCalls.push(record.url);
+    return jsonResponse(200, { code: 'OK', data: { accepted: false } });
+  });
+  try {
+    const mine = await identityNoToken.getMyAgreement();
+    check('未登录: IdentityClient.getMyAgreement 不发请求且返回 null',
+      noTokenCalls.length === 0 && mine === null,
+      `calls=${noTokenCalls.length} result=${JSON.stringify(mine)}`);
+  } finally {
+    mock4.restore();
+  }
 }
 
 async function assertUnifiedContract() {
@@ -558,6 +575,27 @@ async function assertUnifiedContract() {
   const result = await retry.getMyAgreement();
   check('401 → 刷新后重试', identityStub.refreshCount === 1 && result.accepted === true,
     `refresh=${identityStub.refreshCount}`);
+
+  // 未登录（无 token）→ 不发 /agreements/me，直接返回 null（消除无效 401 与告警）
+  const noTokenStub = {
+    token: null,
+    getAccessToken() { return this.token; },
+    getIdentityBaseUrl() { return 'https://identity.moruteaven.com'; },
+    async refresh() {},
+    async clearTokens() {}
+  };
+  const noTokenCalls = [];
+  const noTokenClient = new UnifiedAgreementClient({
+    identityClient: noTokenStub,
+    fetchImpl: async (url, options) => {
+      noTokenCalls.push(String(url));
+      return jsonResponse(200, { code: 'OK', data: { accepted: false } });
+    }
+  });
+  const noTokenMine = await noTokenClient.getMyAgreement();
+  check('未登录: UnifiedAgreementClient.getMyAgreement 不发请求且返回 null',
+    noTokenCalls.length === 0 && noTokenMine === null,
+    `calls=${noTokenCalls.length} result=${JSON.stringify(noTokenMine)}`);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -717,6 +755,51 @@ async function assertServiceBehaviour() {
   check('上报成功 → 写本地缓存',
     readCachedAcceptedVersion('image_toolbox_agreement') === '2026.11.02',
     readCachedAcceptedVersion('image_toolbox_agreement'));
+
+  clearAgreementCaches();
+
+  // D7. 未登录（两个客户端都无 token）→ check() 跳过两个 mine 请求
+  const guestImage = Object.assign(makeFakeBackend(), { getAccessToken: () => null });
+  const guestUnified = Object.assign(makeFakeBackend(), { getAccessToken: () => null });
+  const guestService = new AgreementService({
+    identityClient: guestImage,
+    unifiedClient: guestUnified,
+    host: { platform: { id: 'web', appVersion: '3.1.1-dev' } }
+  });
+  const guestReport = await guestService.check();
+  check('未登录: AgreementService.check 不发 mine 请求',
+    guestImage.calls.mine === 0 && guestUnified.calls.mine === 0,
+    `image=${guestImage.calls.mine} unified=${guestUnified.calls.mine}`);
+  check('未登录: latest 仍查询（在线版本判定不依赖登录）',
+    guestImage.calls.latest > 0 && guestUnified.calls.latest > 0,
+    `image=${guestImage.calls.latest} unified=${guestUnified.calls.latest}`);
+  check('未登录: 两份判定为需确认/降级，本地编辑不受影响',
+    guestReport.released === false && guestReport.items.length === 2,
+    `released=${guestReport.released} items=${guestReport.items.length}`);
+
+  // D8. 401 不被误报为「协议接口不可用」（静默降级，不产生误导告警）
+  const unauthorizedBackend = Object.assign(makeFakeBackend(), {
+    async getMyAgreement() {
+      this.calls.mine += 1;
+      throw { code: 'Missing token', message: 'Missing token', status: 401 };
+    }
+  });
+  const warns = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => { warns.push(args.join(' ')); };
+  try {
+    const svc = new AgreementService({
+      identityClient: unauthorizedBackend,
+      unifiedClient: makeFakeBackend(),
+      host: { platform: { id: 'web', appVersion: '3.1.1-dev' } }
+    });
+    await svc.check();
+  } finally {
+    console.warn = originalWarn;
+  }
+  check('401: 不打「协议接口不可用」误导告警',
+    !warns.some((w) => w.includes('协议接口不可用')),
+    JSON.stringify(warns));
 
   clearAgreementCaches();
 }
@@ -889,6 +972,12 @@ function assertSourceStructure() {
     && gateSrc.includes("OFFLINE_FALLBACK: 'offline-fallback'"));
   check('AgreementService: 使用生成模块', serviceSrc.includes('./generated/imageToolboxAgreement.js'));
   check('AgreementService: 待补偿队列入口', serviceSrc.includes('enqueuePendingAcceptance'));
+  check('AgreementService: 未登录门控 mine 请求（_hasNoToken）',
+    serviceSrc.includes('_hasNoToken') && serviceSrc.includes('imageMineDisabled'));
+  check('AgreementService: 401 静默降级，不误报接口不可用',
+    serviceSrc.includes('error?.status === 401'));
+  check('IdentityClient/UnifiedAgreementClient: 无 token 时不发 mine 请求',
+    identityClientSrc.includes('if (!this.getAccessToken())') && unifiedSrc.includes('if (!this.getAccessToken())'));
 
   // E7. 登录态事件
   check('AccountPage: 注入共享 IdentityClient',
@@ -975,6 +1064,24 @@ const MUTATIONS = [
     file: 'core/src/identity/AgreementHotUpdater.js',
     from: 'QUERY_KEYS.agreementContent(version.agreementVersion)',
     to: "['agreement','wrong']"
+  },
+  {
+    name: 'M9 未登录门控被移除（仍发 mine 请求）',
+    file: 'core/src/identity/AgreementService.js',
+    from: 'imageMineDisabled ? null : _safe(() => this._identity?.getMyAgreement?.(IMAGE_TYPE))',
+    to: '_safe(() => this._identity?.getMyAgreement?.(IMAGE_TYPE))'
+  },
+  {
+    name: 'M10 401 静默降级被移除（误报接口不可用）',
+    file: 'core/src/identity/AgreementService.js',
+    from: 'if (error?.status === 401) {',
+    to: 'if (false) {'
+  },
+  {
+    name: 'M11 UnifiedAgreementClient 无 token 短路被移除',
+    file: 'core/src/identity/UnifiedAgreementClient.js',
+    from: 'if (!this.getAccessToken()) {',
+    to: 'if (false) {'
   }
 ];
 
