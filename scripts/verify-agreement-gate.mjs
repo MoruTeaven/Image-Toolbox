@@ -945,6 +945,15 @@ function assertSourceStructure() {
     !/await this\._openAgreementFlow\(report\)/.test(app));
   check('EditorShell: 只读模式隐藏决策按钮', shell.includes('options.readOnly'));
   check('EditorShell: 只读模式勾选框不渲染', shell.includes('item.status !== \'ok\' && !readOnly'));
+  check('查看器: type 归一化短名→完整名（点统一协议不再弹图箱协议）',
+    app.includes('_normalizeAgreementType') && app.includes('AGREEMENT_TYPES.UNIFIED_ACCOUNT'));
+  check('查看器: 同步先弹不等 check（点击零等待）',
+    /_openAgreementViewer\(type\)\s*\{[\s\S]{0,600}?this\.shell\.openAgreementModal/.test(app)
+    && !/async _openAgreementViewer/.test(app));
+  check('查看器: 统一协议读本地缓存全文',
+    app.includes('listUnifiedTextVersions()') && app.includes('readUnifiedText(unifiedVersion)'));
+  check('查看器: 异步 check 后刷新正文',
+    app.includes('controller.update({'));
 
   // E3. IdentityClient 契约（图箱协议）
   check('IdentityClient: latest 接口路径', identityClientSrc.includes('/api/agreements/latest?type='));

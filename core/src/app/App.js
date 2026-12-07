@@ -47,6 +47,10 @@ import AgreementHotUpdater from '../identity/AgreementHotUpdater.js';
 import AgreementService from '../identity/AgreementService.js';
 import { AGREEMENT_TYPES } from '../identity/AgreementGate.js';
 import { IMAGE_TOOLBOX_AGREEMENT } from '../identity/generated/imageToolboxAgreement.js';
+import {
+  readUnifiedText,
+  listUnifiedTextVersions
+} from '../identity/agreementCache.js';
 import { clearQueryCache } from '../cache/queryClient.js';
 
 import { createBrowserDomPort, setDomPort } from '../ports/DomPort.js';
@@ -398,49 +402,75 @@ class App {
    * 用户主动点击协议链接时打开只读全文查看弹窗。
    * 与「登录后自动授权的弹窗」彻底分开：这里不产生同意/暂不/拒绝动作，
    * 只是把协议正文展示给用户读，登录页的勾选才是真正的授权动作。
-   * @param {string} type 协议类型（image_toolbox / unified）
+   *
+   * 两个关键点（真机 bug 修复）：
+   * 1. type 归一化：登录页链接传短名（image_toolbox/unified），而 AgreementService
+   *   的 item.type 是完整名（*_agreement），必须先归一化再匹配，否则统一协议
+   *   会 fallback 到第一项（图箱协议）。
+   * 2. 同步先弹：不能 await check()（含网络热更新探测，未登录/弱网时数秒），
+   *    否则用户点击后要干等，表现为「点了没反应」。先用本地文本立即弹窗，
+   *    再异步补充最新版本。
+   * @param {string} type 协议类型（image_toolbox / unified 或完整名，均可）
    */
-  async _openAgreementViewer(type) {
-    try {
-      // 走一次判定以拿到最新的版本与正文（含热更新覆盖）；失败时至少用本地构建期内联文本。
-      const report = await this.agreementService?.check?.();
-      const items = Array.isArray(report?.items) ? report.items : [];
-      const wanted = items.find((item) => item.type === type);
-      const viewerItems = wanted
-        ? [wanted]
-        : items.slice(0, 1);
-      // 兜底：连 check 都没拿到（离线/未初始化）时用内置图箱协议全文。
-      const fallback = this._builtinAgreementItem(type);
-      const list = viewerItems.length ? viewerItems : [fallback];
-      this.shell.openAgreementModal({
-        items: this._toModalAgreementItems(list),
-        notice: '这是协议全文阅读，勾选同意请在登录弹窗中完成。',
-        readOnly: true,
-        openUrl: (url) => this._openExternalUrl(url)
+  _openAgreementViewer(type) {
+    const fullType = this._normalizeAgreementType(type);
+
+    // 若上一次的协议弹窗还残留（例如退出登录未关干净），先关掉，
+    // 否则 openAgreementModal 会走「复用 + update」分支，readOnly 不生效。
+    this.shell.closeAgreementModal?.();
+
+    // 1) 同步先弹：用本地已有文本立即展示，零等待。
+    const initial = this._builtinAgreementItem(fullType);
+    const controller = this.shell.openAgreementModal({
+      items: this._toModalAgreementItems([initial]),
+      notice: '这是协议全文阅读，勾选同意请在登录弹窗中完成。',
+      readOnly: true,
+      openUrl: (url) => this._openExternalUrl(url)
+    });
+
+    // 2) 异步补充：用最新判定结果刷新正文（图箱协议含热更新覆盖文本，
+    //    统一协议含在线拉取并本地缓存的全文）。失败时保持本地文本不变。
+    Promise.resolve()
+      .then(() => this.agreementService?.check?.())
+      .then((report) => {
+        const items = Array.isArray(report?.items) ? report.items : [];
+        const fresh = items.find((item) => item.type === fullType);
+        if (fresh?.text && typeof controller?.update === 'function') {
+          controller.update({
+            items: this._toModalAgreementItems([fresh]),
+            notice: '这是协议全文阅读，勾选同意请在登录弹窗中完成。'
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn('[App] 协议查看刷新失败，沿用本地文本:', err);
       });
-    } catch (err) {
-      console.warn('[App] 打开协议查看失败:', err);
-      const fallback = this._builtinAgreementItem(type);
-      this.shell.openAgreementModal({
-        items: this._toModalAgreementItems([fallback]),
-        readOnly: true,
-        openUrl: (url) => this._openExternalUrl(url)
-      });
-    }
   }
 
   /**
-   * 只读查看失败时的内置兜底条目（图箱协议构建期内联，离线可读）。
+   * 把协议类型短名/完整名归一化为 AGREEMENT_TYPES 里的完整名。
    * @param {string} type
+   * @returns {string} 完整类型名
+   */
+  _normalizeAgreementType(type) {
+    if (type === 'unified' || type === AGREEMENT_TYPES.UNIFIED_ACCOUNT) {
+      return AGREEMENT_TYPES.UNIFIED_ACCOUNT;
+    }
+    return AGREEMENT_TYPES.IMAGE_TOOLBOX;
+  }
+
+  /**
+   * 只读查看用的本地兜底条目（离线可读）。
+   * 图箱协议用构建期内联全文；统一协议优先读本地缓存全文，都没有才提示在线查看。
+   * @param {string} fullType 完整类型名
    * @returns {object} 判定条目形状
    */
-  _builtinAgreementItem(type) {
-    const titles = { image_toolbox: '图片工具箱用户服务协议', unified: '统一账号服务协议' };
-    if (type === 'image_toolbox') {
+  _builtinAgreementItem(fullType) {
+    if (fullType === AGREEMENT_TYPES.IMAGE_TOOLBOX) {
       const builtin = IMAGE_TOOLBOX_AGREEMENT;
       return {
-        type: 'image_toolbox',
-        title: titles.image_toolbox,
+        type: fullType,
+        title: '图片工具箱用户服务协议',
         version: builtin.version,
         text: builtin.text,
         viewUrl: null,
@@ -448,14 +478,23 @@ class App {
         confirmable: false
       };
     }
-    // 统一账号协议无内置全文，提示在线查看
+    // 统一账号协议：优先读本地缓存全文（同意过/在线拉取过才有）
+    let unifiedText = null;
+    let unifiedVersion = null;
+    try {
+      const versions = listUnifiedTextVersions();
+      if (versions.length) {
+        unifiedVersion = versions[0];
+        unifiedText = readUnifiedText(unifiedVersion);
+      }
+    } catch {}
     return {
-      type: 'unified',
-      title: titles.unified,
-      version: null,
-      text: '统一账号服务协议在线获取中，请稍后重试或点击「在线查看」。',
+      type: fullType,
+      title: '统一账号服务协议',
+      version: unifiedVersion,
+      text: unifiedText || '统一账号服务协议全文正在加载，请稍候；也可点击「在线查看」阅读全文。',
       viewUrl: null,
-      status: 'offline-fallback',
+      status: unifiedText ? 'ok' : 'offline-fallback',
       confirmable: false
     };
   }
