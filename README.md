@@ -175,6 +175,8 @@ allowBuilds:
 
 **uTools / ZTools**：将 `dist/uTools/`（或 `dist/zTools/`）放入对应开发者插件目录，加载本地插件即可。
 
+**提交审核打包**：`node scripts/package-plugin.mjs uTools`（或 `zTools`），只把发行目录打成 `dist/release/<平台>-<版本>.zip`，打包前自检二进制/调试残留与默认 logo。发布时只上传这个 zip，不要打包整个 `dist/`（根目录含 `.build/`、`.meta/`、`probe/`、`security-gate.log` 等构建中间产物）。
+
 **Web**：将 `dist/web/` 部署到任意静态服务器，或使用 `npx wrangler pages dev dist/web` 本地预览。
 
 ## 技术栈

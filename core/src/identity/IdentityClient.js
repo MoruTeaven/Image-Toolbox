@@ -9,7 +9,11 @@
  * - uTools 一键登录（loginWithUTools）
  *
  * 自动登录：
- * - token 由 SDK 持久化在宿主 dbStorage / localStorage，重启后仍在；
+ * - token 由 SDK 持久化在**本机** localStorage（经 DomPort），重启后仍在；
+ *   刻意不写宿主 dbStorage——uTools/ZTools 的 dbStorage 会随宿主账号跨设备同步，
+ *   把 access/refresh token 明文放进同步库等于把凭据上传到宿主云端（与 AI 的
+ *   API Key 同理，见 ai/AI_CONFIG.js 存储分层说明）。启动时只做一次性迁移：
+ *   读旧版 dbStorage 里的 token → 写入本机存储 → 从同步库删除。
  * - ensureSession() 在启动时主动恢复会话（含过期续期与失败分类），
  *   UI 层（AccountPage / Toolbar）一律经 getSharedIdentity() 共享同一实例。
  */
@@ -91,9 +95,13 @@ const _decode = (str) => {
 /**
  * 解析 token 存储后端。
  *
- * 优先顺序：显式注入 → 宿主 dbStorage（经 DomPort 取宿主全局）→
- * 浏览器 localStorage（经 DomPort）→ SDK 内存存储。
- * 最后一级是为了让非浏览器环境（Node 测试、未来新宿主）仍能构造实例。
+ * 优先顺序：显式注入 → 本机 localStorage（经 DomPort）→ SDK 内存存储。
+ *
+ * 安全要点：**绝不返回宿主 dbStorage 作为 token 后端**。uTools/ZTools 的
+ * dbStorage 随宿主账号跨设备同步，token 写进去即等于把凭据明文上传到云端；
+ * 历史上这里曾把 dbStorage 排在首位，已在自查整改中移除。旧 dbStorage 中
+ * 残留的 token 由 _migrateTokensFromSyncStorage() 一次性搬到本机并清除。
+ * 最后一级（内存）是为了让非浏览器环境（Node 测试、未来新宿主）仍能构造实例。
  *
  * @param {object} [injected] 显式注入的存储（三方法 getItem/setItem/removeItem）
  * @returns {object} 满足 getItem/setItem/removeItem 的存储对象
@@ -101,12 +109,6 @@ const _decode = (str) => {
 function _resolveTokenStorage(injected) {
   if (injected && typeof injected.getItem === 'function') {
     return injected;
-  }
-
-  const win = getDomPort()?.getHostGlobal?.();
-  const hostStorage = win?.hostTools?.dbStorage || win?.ztools?.dbStorage || win?.utools?.dbStorage;
-  if (hostStorage && typeof hostStorage.getItem === 'function') {
-    return hostStorage;
   }
 
   const webStorage = getDomPort()?.getStorage?.();
@@ -117,6 +119,59 @@ function _resolveTokenStorage(injected) {
   return new MemoryTokenStorage();
 }
 
+/**
+ * 一次性迁移：把旧版落在宿主同步库（dbStorage）里的 token 搬到本机存储并清除。
+ *
+ * 背景：v3.1.0 及以前，_resolveTokenStorage 优先使用宿主 dbStorage，导致
+ * access/refresh token 明文写进随账号同步的数据库。这里只在初始化时读取一次：
+ * 若本机已有 token 则直接清掉同步库残留；否则先搬到本机再清。任何一步失败都
+ * 只告警不抛错——迁移失败最多让用户重新登录，不能阻断应用启动。
+ *
+ * @param {object} targetStorage 本机 token 存储（getItem/setItem/removeItem）
+ * @returns {void}
+ */
+function _migrateTokensFromSyncStorage(targetStorage) {
+  try {
+    const win = getDomPort()?.getHostGlobal?.();
+    const syncStorage = win?.hostTools?.dbStorage || win?.ztools?.dbStorage || win?.utools?.dbStorage;
+    if (!syncStorage || typeof syncStorage.getItem !== 'function') {
+      return;
+    }
+    const keys = [
+      'teaven_identity_access_token',
+      'teaven_identity_refresh_token',
+      'teaven_identity_access_token_expires_at',
+      'teaven_identity_refresh_token_expires_at',
+      'teaven_identity_session_id'
+    ];
+    for (const key of keys) {
+      let value = null;
+      try {
+        value = syncStorage.getItem(key);
+      } catch (e) {
+        console.warn('[IdentityClient] 读取同步库 token 失败:', e);
+        return;
+      }
+      if (value === null || value === undefined) continue;
+      try {
+        if (targetStorage && typeof targetStorage.setItem === 'function' &&
+            targetStorage.getItem(key) === null) {
+          targetStorage.setItem(key, String(value));
+        }
+      } catch (e) {
+        console.warn('[IdentityClient] 迁移 token 到本机存储失败:', e);
+      }
+      try {
+        syncStorage.removeItem?.(key);
+      } catch (e) {
+        console.warn('[IdentityClient] 清除同步库 token 失败:', e);
+      }
+    }
+  } catch (e) {
+    console.warn('[IdentityClient] 同步库 token 迁移异常:', e);
+  }
+}
+
 class IdentityClient {
   constructor(options = {}) {
     const identityBaseUrl = (options.identityBaseUrl || DEFAULT_IDENTITY_BASE).replace(/\/+$/, '');
@@ -124,8 +179,8 @@ class IdentityClient {
     this._apiBaseUrl = (options.apiBaseUrl || DEFAULT_API_BASE).replace(/\/+$/, '');
     this._clientId = options.clientId || DEFAULT_CLIENT_ID;
 
-    // token 存储：经 DomPort 取得，不直接读 window.localStorage。
-    // 宿主（uTools/ZTools）暴露 dbStorage 时优先用它，token 可跟随宿主账号；
+    // token 存储：本机 localStorage（经 DomPort），不写宿主 dbStorage。
+    // dbStorage 会随 uTools/ZTools 账号跨设备同步，凭据不能进同步库；
     // 都取不到时退回 SDK 自带的内存存储，保证非浏览器环境仍可构造实例。
     this._tokenStorage = _resolveTokenStorage(options.storage);
 
@@ -151,6 +206,8 @@ class IdentityClient {
   init() {
     if (!this._initPromise) {
       this._initPromise = (async () => {
+        // 先清理旧版落在同步库里的明文 token，再让 SDK 从本机存储加载
+        _migrateTokensFromSyncStorage(this._tokenStorage);
         await this._migrateLegacyTokens();
         await this._sdk.init();
         this._initialized = true;
