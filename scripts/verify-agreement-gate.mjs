@@ -765,7 +765,7 @@ async function assertServiceBehaviour() {
   const guestService = new AgreementService({
     identityClient: guestImage,
     unifiedClient: guestUnified,
-    host: { platform: { id: 'web', appVersion: '3.1.1-dev' } }
+    host: { platform: { id: 'web', appVersion: '3.1.0' } }
   });
   const guestReport = await guestService.check();
   check('未登录: AgreementService.check 不发 mine 请求',
@@ -792,7 +792,7 @@ async function assertServiceBehaviour() {
     const svc = new AgreementService({
       identityClient: unauthorizedBackend,
       unifiedClient: makeFakeBackend(),
-      host: { platform: { id: 'web', appVersion: '3.1.1-dev' } }
+      host: { platform: { id: 'web', appVersion: '3.1.0' } }
     });
     await svc.check();
   } finally {

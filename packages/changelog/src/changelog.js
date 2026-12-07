@@ -50,7 +50,7 @@
  * 修改此处即代表发版意图，其余引用点由构建期校验强制同步。
  * @type {string}
  */
-export const APP_VERSION = '3.1.1-dev';
+export const APP_VERSION = '3.1.0';
 
 /**
  * 版本记录条目结构
@@ -68,24 +68,8 @@ export const APP_VERSION = '3.1.1-dev';
  */
 export const CHANGELOG = [
   {
-    version: '3.1.1-dev',
-    date: '2026-12-05',
-    changes: {
-      added: [
-        { text: '新增用户协议确认：登录时需勾选同意协议，点击协议名称可查看全文', platforms: null },
-        { text: '协议支持在线更新，无需重装插件', platforms: null }
-      ],
-      fixed: [],
-      improved: [
-        { text: '协议全文按排版显示，标题、表格与列表更清晰', platforms: null }
-      ],
-      adjusted: [],
-      removed: []
-    }
-  },
-  {
-    version: '3.1',
-    date: '2026-12-01',
+    version: '3.1.0',
+    date: '2026-12-07',
     changes: {
       added: [
         { text: '新增积分页面，可查看余额、每日免费额度、加量包和积分流水', platforms: null },
