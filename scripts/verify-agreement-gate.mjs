@@ -55,6 +55,7 @@ import AgreementHotUpdater, { HOT_UPDATE_ERROR } from '../core/src/identity/Agre
 import UnifiedAgreementClient from '../core/src/identity/UnifiedAgreementClient.js';
 import IdentityClient from '../core/src/identity/IdentityClient.js';
 import { IMAGE_TOOLBOX_AGREEMENT } from '../core/src/identity/generated/imageToolboxAgreement.js';
+import { renderMarkdown } from '../core/src/utils/markdown.js';
 import { resetQueryClient, QUERY_KEYS } from '../core/src/cache/queryClient.js';
 import {
   AGREEMENT_CACHE_KEYS,
@@ -891,6 +892,25 @@ async function assertHotUpdateContract() {
 }
 
 // ═══════════════════════════════════════════════════════════
+// Markdown 渲染安全（运行时实测：协议原文不可信）
+// ═══════════════════════════════════════════════════════════
+
+function assertMarkdownRender() {
+  console.log('\n[D] Markdown 渲染安全（运行时）');
+  const md = renderMarkdown('# 标题\n\n这是 **加粗**。\n\n| A | B |\n| - | - |\n| 1 | 2 |');
+  check('Markdown: 标题/加粗/表格正常渲染',
+    md.includes('<h1>') && md.includes('<strong>加粗</strong>') && md.includes('<table>'));
+  const xss = renderMarkdown('<script>alert(1)</script>\n\n<img src=x onerror=alert(2)>');
+  check('Markdown: 原文 HTML 被转义（无可执行 script/img）',
+    !xss.includes('<script>') && !xss.includes('<img') && xss.includes('&lt;script&gt;'));
+  const evil = renderMarkdown('[点我](javascript:alert(1))');
+  check('Markdown: javascript: 链接被降级为纯文本',
+    !/href\s*=\s*["']javascript:/i.test(evil));
+  const okLink = renderMarkdown('[官网](https://example.com)');
+  check('Markdown: https 链接保留', okLink.includes('href="https://example.com"'));
+}
+
+// ═══════════════════════════════════════════════════════════
 // E. 源码级结构断言（接线、弹窗可交互性、缓存键、门禁接线）
 // ═══════════════════════════════════════════════════════════
 
@@ -907,14 +927,24 @@ function assertSourceStructure() {
   const accountPage = readFile('core/src/ui/AccountPage.js');
   const toolbar = readFile('core/src/ui/Toolbar.js');
   const buildScript = readFile('scripts/build.mjs');
+  const markdownSrc = readFile('core/src/utils/markdown.js');
 
   // E1. 弹窗可交互性：确认按钮初始禁用，勾选后才可用
   check('弹窗：同意按钮初始 disabled', /data-role="accept"[^>]*disabled/.test(shell));
   check('弹窗：每份协议独立勾选文案', shell.includes('我已阅读并同意'));
   check('弹窗：Esc 视作「暂不」（不锁死用户）', shell.includes("event?.key !== 'Escape'"));
-  check('弹窗：协议正文走 textContent（远程文本不进 innerHTML）',
-    shell.includes('textEl.textContent = item.text')
+  check('弹窗：协议正文经安全 Markdown 渲染后再进 innerHTML（远程原文不直接 innerHTML）',
+    shell.includes('renderMarkdown(item.text)')
+    && /textEl\.innerHTML\s*=/.test(shell)
+    && !/innerHTML\s*=\s*item\.text/.test(shell)
     && !/innerHTML\s*=\s*[`'"][^`'"]*\$\{item\./.test(shell));
+  check('Markdown 渲染：先转义 HTML 原文',
+    markdownSrc.includes('escapeHtml(text)')
+    && markdownSrc.includes(".replace(/</g, '&lt;')")
+    && markdownSrc.includes(".replace(/>/g, '&gt;')"));
+  check('Markdown 渲染：拦危险链接协议（javascript/data/vbscript）',
+    markdownSrc.includes('safeHref') && /https\?:|mailto:/.test(markdownSrc)
+    && !/href\s*=\s*["']\s*\$\{href\}/.test(markdownSrc));
   check('弹窗：点遮罩不产生决定', !/backdrop[^>]*data-modal-action/.test(shell));
   check('弹窗：closeAgreementModal 可被编排层调用', shell.includes('closeAgreementModal()'));
   check('弹窗：动作 promise 可重复等待（409 自愈需要）', shell.includes('nextAction'));
@@ -1168,6 +1198,7 @@ await assertUploadContract();
 await assertUnifiedContract();
 await assertServiceBehaviour();
 await assertHotUpdateContract();
+assertMarkdownRender();
 assertSourceStructure();
 
 console.log(`\n断言 ${passed} 项通过，${failures.length} 项失败`);

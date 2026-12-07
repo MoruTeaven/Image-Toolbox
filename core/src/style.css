@@ -4919,6 +4919,85 @@ html, body {
   cursor: text;
 }
 
+/* Markdown 渲染后的协议正文：标签自带结构，不能再 pre-wrap */
+.agreement-modal__text.agreement-modal__markdown {
+  white-space: normal;
+}
+
+.agreement-modal__markdown h1,
+.agreement-modal__markdown h2,
+.agreement-modal__markdown h3,
+.agreement-modal__markdown h4 {
+  margin: 12px 0 6px;
+  line-height: 1.4;
+  color: var(--color-text);
+}
+
+.agreement-modal__markdown h1 { font-size: 18px; }
+.agreement-modal__markdown h2 { font-size: 16px; }
+.agreement-modal__markdown h3 { font-size: 14px; }
+
+.agreement-modal__markdown p {
+  margin: 6px 0;
+}
+
+.agreement-modal__markdown ul,
+.agreement-modal__markdown ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.agreement-modal__markdown li {
+  margin: 3px 0;
+}
+
+.agreement-modal__markdown strong {
+  font-weight: 600;
+}
+
+.agreement-modal__markdown a {
+  color: var(--accent-color, #597EF7);
+  text-decoration: none;
+}
+
+.agreement-modal__markdown a:hover {
+  text-decoration: underline;
+}
+
+.agreement-modal__markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+.agreement-modal__markdown th,
+.agreement-modal__markdown td {
+  border: 1px solid var(--color-border);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.agreement-modal__markdown th {
+  background: var(--bg-card);
+  font-weight: 600;
+}
+
+.agreement-modal__markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-card);
+  font-family: inherit;
+}
+
+.agreement-modal__markdown blockquote {
+  margin: 8px 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+
 .agreement-modal__warn {
   margin-top: 6px;
   color: var(--color-warning);

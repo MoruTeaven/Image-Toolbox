@@ -24,6 +24,7 @@
 
 import { getDomPort } from '../ports/DomPort.js';
 import { eventBus } from '../index.js';
+import { renderMarkdown } from '../utils/markdown.js';
 
 /** 界面元素 id 清单 —— 与各端 index.html 的约定，集中一处便于核对 */
 export const ELEMENT_IDS = {
@@ -735,10 +736,15 @@ class EditorShell {
         section.appendChild(head);
 
         const textEl = port.createElement?.('div');
-        textEl.className = 'agreement-modal__text';
+        textEl.className = 'agreement-modal__text agreement-modal__markdown';
         textEl.tabIndex = 0;
-        textEl.textContent = item.text
-          || '协议文本暂不可用，请点击「在线查看」阅读全文。';
+        // 协议原文是 Markdown：先经 safe markdown 渲染（原文 HTML 已转义、
+        // 危险链接已拦），再把「我们生成的 HTML」写入 innerHTML。
+        // 绝不能把远程原文直接 innerHTML —— 那是 XSS 入口。
+        const agreementHtml = item.text
+          ? renderMarkdown(item.text)
+          : '协议文本暂不可用，请点击「在线查看」阅读全文。';
+        textEl.innerHTML = agreementHtml;
         section.appendChild(textEl);
 
         if (item.textMismatch) {

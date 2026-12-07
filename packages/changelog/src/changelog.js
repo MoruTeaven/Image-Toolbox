@@ -76,7 +76,9 @@ export const CHANGELOG = [
         { text: '协议支持在线更新，无需重装插件', platforms: null }
       ],
       fixed: [],
-      improved: [],
+      improved: [
+        { text: '协议全文按排版显示，标题、表格与列表更清晰', platforms: null }
+      ],
       adjusted: [],
       removed: []
     }
